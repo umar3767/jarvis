@@ -211,7 +211,8 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
     private fun problem(c: CloudVoiceConfig, code: Int): String {
         if (c.id == "gemini" && code == 404) GeminiModels.forgetSpeech(c.apiKey)
         val hint = when (code) {
-            401, 403 -> "check the API key"
+            401 -> "Incorrect API key or expired credentials. Please check the API key"
+            403 -> "access denied. Please check the API key and its permissions"
             402 -> "the account is out of credit"
             404 -> "check the voice ID and model"
             429 -> "too many requests; try again shortly"
