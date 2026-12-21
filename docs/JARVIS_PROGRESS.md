@@ -1,12 +1,12 @@
 # JARVIS — состояние разработки
 
-**01 FOUNDATION — сборка проверена, приёмка открыта.** База master `b3228a3f79098b45ebe74ca4968ff7f0942dd206`. Проверенный код и CI — `83ec6763f088daf580d5d77ccea2087a354c1389`. Этап 02 не начат. Постоянные инструкции в [AGENTS.md](../AGENTS.md), карта архитектуры, риски и проверки HyperOS в [аудите](JARVIS_FOUNDATION.md).
+**01 FOUNDATION — завершён. Сборка, тесты и Lint прошли в GitHub Actions.** База master `b3228a3f79098b45ebe74ca4968ff7f0942dd206`. Первая локальная сборка — `83ec6763f088daf580d5d77ccea2087a354c1389`. Этап 02 не начат. Постоянные инструкции в [AGENTS.md](../AGENTS.md), карта архитектуры, риски и проверки HyperOS в [аудите](JARVIS_FOUNDATION.md).
 
 ## Что изменено
 
-- Сохранены архитектура, UI и персона исходного приложения. Удалена выдача тел HTTP-ошибок чата, списка моделей Gemini и облачной озвучки. Добавлен тест для обычного и потокового чата в RateLimitTest. Он скомпилирован, выполнение ожидает Robolectric.
+- Сохранены архитектура, UI и персона исходного приложения. Удалена выдача тел HTTP-ошибок чата, списка моделей Gemini и облачной озвучки. Добавлен тест для обычного и потокового чата в RateLimitTest. Выполнен в итоговом прогоне Robolectric.
 - Проверен SHA-256 wrapper JAR по services.gradle.org, добавлен официальный SHA-256 дистрибутива Gradle. Sherpa-ONNX проверяется также после восстановления кэша. Ограничение версии Commons Lang устраняет использование 3.16.0 с CVE-2025-48924.
-- Существующий CI на push в master/main, PR и ручной запуск дополнен установкой SDK, фиксацией Actions на SHA, проверкой подписи и SHA256SUMS. Артефакт jarvis-debug-apk передаётся до тестов. Ошибки тестов и Lint по-прежнему делают запуск неуспешным. GitHub Actions удалённо не запускался.
+- Существующий CI на push в master/main, PR и ручной запуск дополнен установкой SDK, фиксацией Actions на SHA, проверкой подписи и SHA256SUMS. Артефакт jarvis-debug-apk передаётся до тестов. Ошибки тестов и Lint по-прежнему делают запуск неуспешным. Удалённые результаты приведены ниже.
 - Ponytail full. Из [android/skills](https://github.com/android/skills/tree/8e780adf75c24cefcd8d0f239c4b9cd0a4227724) скопированы только adaptive, jetpack-compose-performance и testing-setup с references и Apache-2.0. Содержимое сверено с upstream, сохранены пробелы оригинала в двух Markdown-файлах. RTK 1.4.0 x86_64 Linux установлен в ~/.local/bin, SHA-256 архива сверена с GitHub Releases. Выполнены `rtk --version`, `rtk git status -sb`, `rtk gain` без хуков. Playwright отложен по JARVIS_TOOLCHAIN.md до работы с исходным HTML.
 
 ## Локальная проверка
@@ -17,7 +17,7 @@ Temurin 21, SDK 35, Build Tools 34.0.0 и 35.0.0, Gradle Wrapper 8.11.1. В об
 |---|---|
 | `./gradlew --max-workers=4 assembleDebug testDebugUnitTest lintDebug --continue` на базе | Сборка доступна. testDebugUnitTest, generateDebugUnitTestLintModel и lintAnalyzeDebugUnitTest заблокированы загрузкой зависимости до запуска тестов |
 | `./gradlew :app:fetchSherpaOnnx` с заведомо неверным локальным AAR | Отказ Invalid SHA-256, затем исходный файл восстановлен и принят сборкой |
-| `./gradlew --max-workers=4 clean assembleDebug compileDebugUnitTestKotlin lintAnalyzeDebug --continue` | BUILD SUCCESSFUL, 46 выполненных задач. В lint-definite.xml основного кода 25 предупреждений, включая отступы, доступность, выделения при отрисовке и StaticFieldLeak. Полный lintDebug не подтверждён |
+| `./gradlew --max-workers=4 clean assembleDebug compileDebugUnitTestKotlin lintAnalyzeDebug --continue` | BUILD SUCCESSFUL, 46 выполненных задач. В lint-definite.xml основного кода 25 предупреждений, включая отступы, доступность, выделения при отрисовке и StaticFieldLeak. Полный lintDebug локально заблокирован, пройден на GitHub |
 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` и `./gradlew :app:dependencyInsight --dependency commons-lang3 --configuration debugRuntimeClasspath` | Дерево получено, выбрана 3.18.0 |
 | `python3 scripts/check-apk-abis.py debug`, `apksigner verify` для каждого APK и `sha256sum -c SHA256SUMS` | ARMv7, ARM64, x86_64 и universal прошли. Без опционального llama-server. ARM64 SHA-256 `3e8f6c16ad4dee4acd11c056020e79992f74acc9cd3ffaa91be2b7c28ce02ce6`, universal `c4a88f64862a596df12390d575d021cd2d1a258578c8021fbf3cf904ea90c7dd` |
 | `actionlint .github/workflows/ci.yml .github/workflows/release.yml` | 1.7.12, без ошибок |
@@ -35,6 +35,13 @@ classes=$(grep -L -E 'Robolectric|RealEngine' $(find app/src/test -name '*Test.k
 /workspace/temurin21/bin/java -cp "app/build/tmp/kotlin-classes/debug:app/build/tmp/kotlin-classes/debugUnitTest:$CP:/workspace/android-sdk/platforms/android-35/android.jar" org.junit.runner.JUnitCore $classes
 ```
 
-### Продолжить с этапа 01
+## Итоговая проверка на GitHub
 
-Maven Central перенаправляет загрузку org.robolectric:nativeruntime-dist-compat:1.0.16 на gcp.mirrors.maven.org. Прокси возвращает HTTP 403, домена нет в активных правилах среды. После применения правила запустить `./gradlew testDebugUnitTest lintDebug --continue`, проверить XML, отчёты Lint и регрессионный тест ошибок провайдера. Сверить удалённый CI после отправки коммитов. Не считать частичный прогон полным. До миграции в Keystore не использовать реальные ключи в этом debug APK. Следующий этап по плану — PORCELAIN только после приёмки и отдельного задания. Для него потребуется оригинал JARVIS_Light_Collection.html.
+- Локальное ограничение подтверждено. Официальные repo.maven.apache.org и repo1.maven.org отвечают HTTP 302 для org.robolectric:nativeruntime-dist-compat:1.0.16. Прокси отклоняет CONNECT к gcp.mirrors.maven.org и maven-central.storage-download.googleapis.com (403). Репозитории зависимостей, TLS и состав тестов не менялись.
+- [Первый запуск](https://github.com/umar3767/jarvis/actions/runs/50871095353) остановился с кодом 127 на sdkmanager. В `8e94571` указан путь из ANDROID_HOME, добавлен подсчёт результатов по JUnit XML. Ручной запуск `gh workflow run ci.yml --ref master -R umar3767/jarvis -f build_llama=false` соответствует локальной конфигурации без необязательного llama-server. Для обычных push и PR его сборка сохранена.
+- [Второй запуск](https://github.com/umar3767/jarvis/actions/runs/50871347008) выполнил 293 теста, один сбой CloudVoiceTest.badKeyIsReportedClearly. Для 401 и 403 теперь формируются разные локальные подсказки. Тест сохраняет проверку понятного сообщения и дополнительно запрещает вывод приватного текста провайдера.
+- [Итоговый запуск 50872579417](https://github.com/umar3767/jarvis/actions/runs/50872579417) на `0e9b89e76a3af2c50bb638862afa6dc5af7f3510` завершён успешно. Выполнены assembleDebug, проверка ABI и подписей, testDebugUnitTest и lintDebug. **293 теста, 0 сбоев, 0 ошибок, 0 пропусков** по JUnit XML. Это полный штатный набор, включающий локальные JVM-тесты. Не суммировать с 191 из предыдущего отчёта. Опциональные нативные испытания -Preal и телефонные проверки не входят в этот набор.
+- [Архив jarvis-debug-apk](https://github.com/umar3767/jarvis/actions/runs/50872579417/artifacts/17467689197) содержит app-arm64-v8a-debug.apk, app-universal-debug.apk, две другие ABI и SHA256SUMS. SHA-256 ZIP по API GitHub — `797588de7739debca4a82dfcac44c7554eef55af08c4387c226c2b48db1ce1af`. Срок хранения по API до 21 марта 2027. [Отчёты](https://github.com/umar3767/jarvis/actions/runs/50872579417/artifacts/17469826478) и [скриншоты](https://github.com/umar3767/jarvis/actions/runs/50872579417/artifacts/17469073180). Для скачивания нужен вход в GitHub. Суммы прежних локальных APK выше относятся только к тем файлам.
+- Публикация подтверждена через шаги CI и API артефактов. Обратное скачивание ZIP из облачной среды блокируется на хосте хранения GitHub (403). Используются артефакты Actions, отдельный Release не опубликован. Прокси вернул 403 на uploads.github.com, пустой черновик удалён.
+
+Остаются проверки на физическом Redmi Note 13 4G с HyperOS по [плану аудита](JARVIS_FOUNDATION.md). До миграции в Keystore не использовать реальные ключи в debug APK. Этап 02 PORCELAIN не начат. Для него потребуется отдельное задание и оригинал JARVIS_Light_Collection.html.
