@@ -99,6 +99,11 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
 
+          for report in Path("app/build/reports").glob("lint-results-*.xml"):
+              for issue in ElementTree.parse(report).findall("issue"):
+                  if issue.get("severity") in ("Error", "Fatal"):
+                      print(f"::error::{report.name} {issue.get('id')} {issue.get('message')}")
+
           editions = ("Full", "Lite")
           suites = []
           for edition in editions:

@@ -206,6 +206,19 @@ How it gets there:
 
 After a voice preview, Settings tells you if Kokoro takes longer to make speech than to play it on your phone. If it does, a cloud voice or the phone's own voice won't pause.
 
+## HyperOS test editions
+
+The CI artifact `jarvis-debug-apk` includes two editions built from the same source and UI. For an ARM64 phone, choose one of these files after extracting the archive.
+
+| Edition | APK | Android application ID |
+|---|---|---|
+| Full (Jarvis) | `full/debug/app-full-arm64-v8a-debug.apk` | `com.jarvis.assistant` |
+| Lite (Jarvis Lite) | `lite/debug/app-lite-arm64-v8a-debug.apk` | `com.jarvis.assistant.lite` |
+
+Lite installs alongside Full with separate data. It omits the accessibility service, contact and phone permissions, automatic boot start, battery exemption requests and Termux command permission. It retains microphone and notification prompts for voice operation. The signed release workflow still targets Full only.
+
+Keep Play Protect enabled. Check SHA256SUMS, launch each edition separately and compare the permission prompts. If Android blocks installation, record the exact warning and HyperOS version and stop. Do not bypass protection. Debug signatures may change between builds. Keep existing app data and use the same signing key for upgrades. Avoid real API keys until Keystore migration.
+
 ## Building from source
 
 You need **JDK 17+** and the **Android SDK** (API 35). Android Studio provides both.
@@ -221,7 +234,7 @@ Run the tests:
 
 ```bash
 ./gradlew testFullDebugUnitTest testLiteDebugUnitTest    # UI flows, crash safety, layout checks; screenshots go to app/build/screenshots
-./gradlew lintDebug
+./gradlew lintFullDebug lintLiteDebug
 ```
 
 You can also run the voice pipeline against the real speech engine and models on your computer. See [CONTRIBUTING.md](CONTRIBUTING.md#real-engine-tests).
