@@ -1,0 +1,11 @@
+# JARVIS Codex toolchain
+Read this file once at the start of stage 01. Use Ponytail (already vendored) in full mode; load other skills only for relevant tasks. Existing local edge-to-edge, systematic-debugging and verification-before-completion are from official upstream repositories. Their licences are in docs/third-party. Never skip tests or security to save tokens.
+
+## Android skills (Google)
+Source https://github.com/android/skills. Install only jetpack-compose/adaptive, jetpack-compose/jetpack-compose-performance and testing/testing-setup into .agents/skills, preserving their references and upstream Apache licence. Use official Android CLI if available, or copy the full selected directories from the official repository after inspecting them. Do not install all skills. Record versions/commit IDs.
+## RTK
+Source https://github.com/rtk-ai/rtk. In the actual Codex environment check rtk --version. If absent, install using the official platform release and verify release integrity where available. Use explicit rtk commands where supported, no global hooks. Use raw logs when needed for debugging; measure savings with rtk gain if supported. Do not block Android development on missing RTK.
+## Playwright CLI
+Source https://github.com/microsoft/playwright-cli. When working on HTML reference only, check playwright-cli --version; if absent install official npm package @playwright/cli, record resolved version, and use official playwright-cli install --skills (Codex layout per upstream documentation). Install browser if necessary. Verify mobile screenshots; native Android still requires native tests.
+## Rules
+No automatic hooks, no unnecessary subagents, no multi-round review loops. Review third-party scripts before running them. No secrets in outputs. Do not change APK runtime dependencies for developer tooling. If environment lacks network or permissions, report exact blocker, use available tools, and continue. Update docs/JARVIS_PROGRESS.md with actual installation and tests, not intended results. Use existing AGENTS.md if present; add a short pointer to this document rather than duplicating it.
