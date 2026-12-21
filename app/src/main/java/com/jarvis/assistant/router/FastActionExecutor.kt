@@ -1,5 +1,6 @@
 package com.jarvis.assistant.router
 
+import com.jarvis.assistant.isLite
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -209,6 +210,7 @@ class FastActionExecutor(
         val started = if (svc != null) svc.openPackage(entry.packageName, entry.activity) else startLaunchIntent(entry.packageName)
         if (!started) return Result(true, false, "I couldn't open ${entry.label}.", entry, how)
         if (svc == null) {
+            if (isLite) return Result(true, false, "I asked Android to open ${entry.label}, but I couldn't confirm it.", entry, how)
             return Result(true, false, "I tried to open ${entry.label}. Turn on phone control in Jarvis so I can open apps reliably.", entry, how)
         }
         val shown = svc.waitForForeground(entry.packageName, FOREGROUND_WAIT_MS)
@@ -238,7 +240,7 @@ class FastActionExecutor(
     }
 
     private inline fun withPhoneControl(block: (JarvisAccessibilityService) -> Result): Result {
-        val svc = a11y ?: return Result(true, false, "Please turn on phone control in the Jarvis app first.")
+        val svc = a11y ?: return Result(true, false, if (isLite) "Phone control is unavailable in Jarvis Lite." else "Please turn on phone control in the Jarvis app first.")
         return block(svc)
     }
 
@@ -393,7 +395,7 @@ class FastActionExecutor(
      */
     private fun playYouTube(rawQuery: String, recordStep: (String) -> Unit, canAct: () -> Boolean): Result {
         val query = YouTubeAction.cleanQuery(rawQuery)
-        val svc = a11y ?: return Result(true, false, "Please turn on phone control in the Jarvis app first.")
+        val svc = a11y ?: return Result(true, false, if (isLite) "Phone control is unavailable in Jarvis Lite." else "Please turn on phone control in the Jarvis app first.")
         val installed = installedApps().any { it.packageName == YouTubeAction.packageName }
         if (!installed) {
             val url = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(query, "UTF-8")
@@ -443,6 +445,7 @@ class FastActionExecutor(
     }
 
     private fun callContact(name: String, canAct: () -> Boolean, asker: ((String) -> String?)?): Result {
+        if (isLite) return Result(true, false, "Contact calls are unavailable in Jarvis Lite.")
         if (!resolver.hasContactsPermission()) {
             askForPermissions()
             return Result(true, false, "I need permission to read your contacts before I can call $name. I've opened the permission screen.")

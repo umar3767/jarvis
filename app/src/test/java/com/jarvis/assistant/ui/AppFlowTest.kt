@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui
 
+import com.jarvis.assistant.isLite
 import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ActivityScenario
@@ -48,7 +49,7 @@ class AppFlowTest {
                 val primary = activity.findViewById<android.view.View>(R.id.primaryButton)
                 val skip = activity.findViewById<android.view.View>(R.id.skipButton)
                 primary.performClick() // welcome -> microphone
-                repeat(5) { skip.performClick(); ShadowLooper.idleMainLooper() } // mic, phone, battery, downloads, model
+                repeat(if (isLite) 3 else 5) { skip.performClick(); ShadowLooper.idleMainLooper() } // mic, phone, battery, downloads, model
                 skip.performClick() // done -> "go to app without activating"
                 assertTrue(settings.onboarded)
                 assertEquals(MainActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)

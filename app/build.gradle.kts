@@ -19,6 +19,15 @@ android {
         versionName = "0.1.0"
     }
 
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") { dimension = "edition" }
+        create("lite") {
+            dimension = "edition"
+            applicationIdSuffix = ".lite"
+        }
+    }
+
     splits {
         abi {
             isEnable = true
@@ -54,6 +63,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         viewBinding = true
     }
     compileOptions {

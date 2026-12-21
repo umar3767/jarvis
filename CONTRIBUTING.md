@@ -21,7 +21,7 @@ You need:
 git clone https://github.com/judejulius/jarvis.git
 cd jarvis
 ./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
+adb install -r app/build/outputs/apk/full/debug/app-full-universal-debug.apk
 ```
 
 The first build downloads the official sherpa-onnx Android library (about 50 MB) into `app/libs/` and checks its SHA-256. It's not stored in git.
@@ -29,8 +29,8 @@ The first build downloads the official sherpa-onnx Android library (about 50 MB)
 ## Tests
 
 ```bash
-./gradlew testDebugUnitTest   # runs on your computer with Robolectric; no phone needed
-./gradlew lintDebug
+./gradlew testFullDebugUnitTest testLiteDebugUnitTest   # runs on your computer with Robolectric; no phone needed
+./gradlew lintFullDebug lintLiteDebug
 ```
 
 The unit tests cover the app's UI flows, setup steps, crash safety (for example, what happens when the native engine can't load), transcript clean-up and the model downloader. `ScreenshotTest` writes PNGs of every screen to `app/build/screenshots/`. Look at them when you change the UI, and include before/after images in your pull request.
@@ -48,16 +48,16 @@ curl -L -o kokoro.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/downloa
 curl -L -o kws.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
 curl -L -o asr.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06.tar.bz2
 cd ../..
-./gradlew testDebugUnitTest -Preal
+./gradlew testFullDebugUnitTest -Preal
 ```
 
-The real-engine tests also cover conversation: Jarvis's own echo must never interrupt it, talking over it or saying "stop" must, and a follow-up must work without the wake word. To measure wake word accuracy for quiet, far-away speech (about 10 minutes), run `JARVIS_TUNING=1 ./gradlew testDebugUnitTest -Preal --tests '*RealEngineTestTuning*'`.
+The real-engine tests also cover conversation: Jarvis's own echo must never interrupt it, talking over it or saying "stop" must, and a follow-up must work without the wake word. To measure wake word accuracy for quiet, far-away speech (about 10 minutes), run `JARVIS_TUNING=1 ./gradlew testFullDebugUnitTest -Preal --tests '*RealEngineTestTuning*'`.
 
 ## Pull requests
 
 1. Fork the repo and create a branch from `master`, e.g. `fix/battery-step-xiaomi` or `feat/custom-wake-word`.
 2. Keep each pull request focused on one change. Small PRs get reviewed faster.
-3. Make sure `./gradlew testDebugUnitTest lintDebug` passes. CI runs both.
+3. Make sure `./gradlew testFullDebugUnitTest testLiteDebugUnitTest lintFullDebug lintLiteDebug` passes. CI runs both.
 4. Add or update tests when you change behaviour.
 5. For UI changes, attach screenshots.
 6. Fill in the pull request template, including **how you tested it on a real phone** if you could.

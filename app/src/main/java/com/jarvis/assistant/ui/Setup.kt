@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui
 
+import com.jarvis.assistant.isLite
 import androidx.annotation.StringRes
 import android.Manifest
 import android.app.Activity
@@ -63,7 +64,10 @@ object Setup {
         Item.VOICE -> Kokoro.isInstalled(context)
     }
 
-    fun remaining(context: Context) = Item.entries.filter { !isDone(context, it) }
+    val permissionItems = if (isLite) listOf(Item.MICROPHONE)
+        else listOf(Item.MICROPHONE, Item.PHONE_CONTROL, Item.BACKGROUND)
+
+    fun remaining(context: Context) = (permissionItems + listOf(Item.WAKE_WORD, Item.SPEECH, Item.VOICE)).filter { !isDone(context, it) }
 
     fun act(activity: Activity, item: Item) {
         when (item) {

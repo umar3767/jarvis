@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui
 
+import com.jarvis.assistant.isLite
 import android.content.Intent
 import android.os.Bundle
 import android.widget.EditText
@@ -76,6 +77,11 @@ class SettingsFragment : Fragment() {
         ui.customWake.text = getString(R.string.wake_phrase_value, settings.wakePromptPhrase)
         ui.customWake.setOnClickListener { editWakePhrase() }
         ui.wakeSwitch.isChecked = settings.wakeWordEnabled
+        if (isLite) {
+            ui.bootSwitch.visibility = View.GONE
+            ui.islandSwitch.visibility = View.GONE
+            ui.bubbleSwitch.visibility = View.GONE
+        }
         ui.bootSwitch.isChecked = settings.startOnBoot
         ui.wakeSwitch.setOnCheckedChangeListener { _, v -> settings.wakeWordEnabled = v }
         ui.bootSwitch.setOnCheckedChangeListener { _, v -> settings.startOnBoot = v }
@@ -86,7 +92,7 @@ class SettingsFragment : Fragment() {
 
 
         // Permissions
-        refreshers += Setup.bindRows(activity, ui.permissionRows, listOf(Setup.Item.MICROPHONE, Setup.Item.PHONE_CONTROL, Setup.Item.BACKGROUND))
+        refreshers += Setup.bindRows(activity, ui.permissionRows, Setup.permissionItems)
 
         // About you
         ui.notes.setText(settings.personalNotes)

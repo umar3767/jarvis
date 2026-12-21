@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui
 
+import com.jarvis.assistant.isLite
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -29,7 +30,7 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class ScreenshotTest {
-    private val out = File("build/screenshots").apply { mkdirs() }
+    private val out = File("build/screenshots", com.jarvis.assistant.BuildConfig.FLAVOR).apply { mkdirs() }
     private val ctx: Context = ApplicationProvider.getApplicationContext()
 
     @Before
@@ -94,8 +95,10 @@ class ScreenshotTest {
                 capturePage(a, "onboard_1_welcome")
                 primary.performClick()
                 skip.performClick() // past microphone (the permission prompt is a system dialog)
-                capturePage(a, "onboard_2_phone_control")
-                skip.performClick(); skip.performClick()
+                if (!isLite) {
+                    capturePage(a, "onboard_2_phone_control")
+                    skip.performClick(); skip.performClick()
+                }
                 capturePage(a, "onboard_3_downloads")
                 skip.performClick()
                 capturePage(a, "onboard_4_model")

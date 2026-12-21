@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui
 
+import com.jarvis.assistant.isLite
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -36,9 +37,18 @@ class BackgroundStepTest {
     }
 
     @Test
-    fun manifestDeclaresBatteryPermission() {
-        val info = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS)
-        assertTrue(info.requestedPermissions!!.contains(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS))
+    fun permissionsAndServicesMatchEdition() {
+        val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
+        val info = ctx.packageManager.getPackageInfo(ctx.packageName, flags)
+        val permissions = info.requestedPermissions!!.toSet()
+        assertTrue(Manifest.permission.RECORD_AUDIO in permissions)
+        for (permission in listOf(
+            Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Manifest.permission.RECEIVE_BOOT_COMPLETED,
+            Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE,
+            "com.termux.permission.RUN_COMMAND",
+        )) assertEquals(permission, !isLite, permission in permissions)
+        assertEquals(!isLite, info.services.orEmpty().any { it.name.endsWith(".JarvisAccessibilityService") })
+        assertEquals(!isLite, info.receivers.orEmpty().any { it.name.endsWith(".BootReceiver") })
     }
 
     @Test
@@ -51,6 +61,10 @@ class BackgroundStepTest {
                 ShadowLooper.idleMainLooper()
                 // Microphone is granted, so it auto-advances; phone control isn't, so skip it.
                 shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+                if (isLite) {
+                    assertEquals("Ears and a voice", title.text)
+                    return@onActivity
+                }
                 a.findViewById<View>(R.id.skipButton).performClick()
                 assertEquals("Stay awake for you", title.text)
 
@@ -60,6 +74,7 @@ class BackgroundStepTest {
                 // User comes back without allowing it: they must not be stuck.
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
             }
+            if (isLite) return@use
             scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
             scenario.onActivity { a ->
                 val primary = a.findViewById<TextView>(R.id.primaryButton)

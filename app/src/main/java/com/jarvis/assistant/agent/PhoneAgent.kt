@@ -5,6 +5,7 @@ import android.util.Log
 import com.jarvis.assistant.ModelProfile
 import com.jarvis.assistant.ProviderConfig
 import com.jarvis.assistant.Settings
+import com.jarvis.assistant.isLite
 import com.jarvis.assistant.accessibility.JarvisAccessibilityService
 import com.jarvis.assistant.ai.Endpoints
 import com.jarvis.assistant.ai.ModelGate
@@ -71,7 +72,7 @@ class PhoneAgent(
                 "continues the earlier one (for example \"search for X\" or \"open the first video\" after an app was opened), " +
                 "carry on from the current screen in that app instead of starting over.\n\n"
         val a11y = JarvisAccessibilityService.instance
-            ?: return AgentResult(false, "I can't control the phone yet. Please turn on phone control in the Jarvis app.")
+            ?: return AgentResult(false, if (isLite) "Phone control is unavailable in Jarvis Lite." else "I can't control the phone yet. Please turn on phone control in the Jarvis app.")
         userConfirmed = false
         val models = gate.plan(task, TaskKind.AGENT)
         if (models.isEmpty()) {

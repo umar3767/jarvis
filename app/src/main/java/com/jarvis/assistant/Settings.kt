@@ -300,7 +300,7 @@ class Settings(context: Context) {
 
     /** Start the local server through Termux when it is needed and not running. */
     var localServerAutoStart: Boolean
-        get() = prefs.getBoolean("local_autostart", true)
+        get() = !isLite && prefs.getBoolean("local_autostart", true)
         set(v) = prefs.edit().putBoolean("local_autostart", v).apply()
 
     /** Script installed by termux/install-termux.sh. Must be an absolute path inside Termux. */
@@ -413,3 +413,5 @@ val KOKORO_VOICES = listOf(
     KokoroVoice(4, "Sky", "American female"),
     KokoroVoice(0, "Default", "American female"),
 )
+
+internal val isLite = BuildConfig.FLAVOR == "lite"

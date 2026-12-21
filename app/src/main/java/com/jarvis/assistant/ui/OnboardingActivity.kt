@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui
 
+import com.jarvis.assistant.isLite
 import androidx.annotation.StringRes
 import android.content.Intent
 import android.net.Uri
@@ -28,6 +29,7 @@ class OnboardingActivity : AppCompatActivity() {
 
     private lateinit var ui: ActivityOnboardingBinding
     private lateinit var settings: Settings
+    private val steps = Step.entries.filterNot { isLite && (it == Step.PHONE_CONTROL || it == Step.BACKGROUND) }
     private var step = Step.WELCOME
     private var refreshDownloads: (() -> Unit)? = null
     private val onDownload: () -> Unit = { refreshDownloads?.invoke(); render() }
@@ -78,9 +80,9 @@ class OnboardingActivity : AppCompatActivity() {
     }
 
     private fun render() {
-        val total = Step.entries.size - 1
-        ui.stepProgress.setProgressCompat(step.ordinal * 100 / total, true)
-        ui.stepCount.text = if (step == Step.WELCOME) "" else "${step.ordinal} / $total"
+        val total = steps.size - 1
+        ui.stepProgress.setProgressCompat(steps.indexOf(step) * 100 / total, true)
+        ui.stepCount.text = if (step == Step.WELCOME) "" else "${steps.indexOf(step)} / $total"
         ui.reactor.visibility = if (step == Step.WELCOME || step == Step.DONE) View.VISIBLE else View.GONE
         ui.reactor.mode = if (step == Step.DONE) ArcReactorView.Mode.LISTENING else ArcReactorView.Mode.IDLE
         ui.stepIcon.visibility = if (ui.reactor.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -182,7 +184,7 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun next() {
         if (step == Step.DONE) { finishOnboarding(activate = false); return }
-        step = Step.entries[step.ordinal + 1]
+        step = steps[steps.indexOf(step) + 1]
         render()
     }
 

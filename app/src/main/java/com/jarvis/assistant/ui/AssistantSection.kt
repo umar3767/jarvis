@@ -1,5 +1,6 @@
 package com.jarvis.assistant.ui
 
+import com.jarvis.assistant.isLite
 import android.content.Context
 import android.content.Intent
 import android.view.LayoutInflater
@@ -58,6 +59,10 @@ object AssistantSection {
         view.findViewById<MaterialSwitch>(R.id.shareMemorySwitch).apply {
             isChecked = settings.shareMemoryWithCloud
             setOnCheckedChangeListener { _, checked -> settings.shareMemoryWithCloud = checked }
+        }
+        if (isLite) {
+            view.findViewById<View>(R.id.autoStartSwitch).visibility = View.GONE
+            view.findViewById<View>(R.id.permissionsButton).visibility = View.GONE
         }
         view.findViewById<MaterialSwitch>(R.id.autoStartSwitch).apply {
             isChecked = settings.localServerAutoStart
