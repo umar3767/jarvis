@@ -1,0 +1,3 @@
+# Progress
+Current stage: 01 FOUNDATION — NOT COMPLETE.
+Repository exists; upstream README confirms existing BYOK providers, English wake word/ASR and voice, accessibility controls and routines. No build or device test has been performed by ChatGPT. First Codex task: inspect actual source and existing instructions, audit dependencies/permissions/licences, run baseline build/tests and configure CI if needed. Record exact commands/results, commit SHA, blockers and next stage here. Design source HTML not yet imported. Never claim unavailable tests passed.
