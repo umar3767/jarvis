@@ -45,3 +45,12 @@ classes=$(grep -L -E 'Robolectric|RealEngine' $(find app/src/test -name '*Test.k
 - Публикация подтверждена через шаги CI и API артефактов. Обратное скачивание ZIP из облачной среды блокируется на хосте хранения GitHub (403). Используются артефакты Actions, отдельный Release не опубликован. Прокси вернул 403 на uploads.github.com, пустой черновик удалён.
 
 Остаются проверки на физическом Redmi Note 13 4G с HyperOS по [плану аудита](JARVIS_FOUNDATION.md). До миграции в Keystore не использовать реальные ключи в debug APK. Этап 02 PORCELAIN не начат. Для него потребуется отдельное задание и оригинал JARVIS_Light_Collection.html.
+
+## Дополнение к FOUNDATION — HyperOS и Play Protect
+
+Сборки Full и Lite используют общий код и интерфейс. Коммиты de45fb8, c57b9d3 и 62ea1e6. Full сохранил com.jarvis.assistant. У Lite отдельный пакет com.jarvis.assistant.lite и отдельные данные. Декларации Accessibility, контактов, звонков, состояния телефона, запуска при загрузке, исключения энергосбережения и команд Termux вынесены в Full. Только Full обращается к TelecomManager. Микрофон и уведомления остаются в обеих версиях.
+
+- Локально выполнены `./gradlew --max-workers=4 assembleDebug compileFullDebugUnitTestKotlin compileLiteDebugUnitTestKotlin`, `python3 scripts/check-apk-abis.py debug`, проверка подписей восьми APK и сравнение манифестов ARM64 через aapt. Имена разрешений и компонентов Full совпадают с предыдущей версией.
+- [GitHub Actions](https://github.com/umar3767/jarvis/actions/runs/50879118098) на 62ea1e6 завершён успешно. Для Full и Lite прошли сборка, проверки ABI, подписей и Lint. Суммарно 586 тестов JUnit, без ошибок и пропусков. Сборки debug без необязательного llama-server.
+- [Архив с ARM64 и SHA256SUMS](https://github.com/umar3767/jarvis/actions/runs/50879118098/artifacts/17472391801) хранится до 21 марта 2027 по API GitHub. Пути внутри архива приведены в README. Не смешивайте APK разных сборок при обновлении из-за возможного различия отладочных подписей.
+- Телефон к ADB не подключён. На Redmi с включённым Play Protect проверить совместную установку, раздельные настройки, отказ и выдачу разрешения микрофона, отсутствие запросов управления телефоном в Lite и сохранение функций Full. Проверять голос по очереди. При блокировке остановиться и записать текст предупреждения и версию HyperOS. Прохождение Play Protect не подтверждено. Этап 02 не начат.
