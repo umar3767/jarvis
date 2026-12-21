@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
-import android.telecom.TelecomManager
 
 /** Reads contacts and phone state for the call feature. Everything stays on the phone. Call from a worker thread. */
 class ContactResolver(context: Context) {
@@ -52,11 +51,7 @@ class ContactResolver(context: Context) {
     }
 
     /** True while a phone call is in progress. Needs the phone-state permission; false if it cannot be read. */
-    fun inCall(): Boolean = try {
-        app.getSystemService(TelecomManager::class.java)?.isInCall == true
-    } catch (_: SecurityException) {
-        false
-    }
+    fun inCall(): Boolean = app.hasActiveCall()
 
     private fun digits(s: String) = s.filter { it.isDigit() }.takeLast(10)
 

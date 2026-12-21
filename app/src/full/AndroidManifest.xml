@@ -23,6 +23,10 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
+            android:name=".service.JarvisService"
+            android:foregroundServiceType="microphone" />
+
+        <service
             android:name=".accessibility.JarvisAccessibilityService"
             android:exported="true"
             android:label="Jarvis phone control"
