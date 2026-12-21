@@ -5,6 +5,11 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_llama:
+        description: Build the optional on-device llama-server binaries
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -34,7 +39,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
 
       - name: Cache sherpa-onnx
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -44,6 +50,7 @@ jobs:
 
       - name: Restore on-device model runtimes
         id: llama-cache
+        if: github.event_name != 'workflow_dispatch' || inputs.build_llama
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: app/src/main/jniLibs/*/libllama_server.so
@@ -51,7 +58,7 @@ jobs:
 
       - name: Build on-device model runtimes
         id: llama-build
-        if: steps.llama-cache.outputs.cache-hit != 'true'
+        if: steps.llama-cache.outcome == 'success' && steps.llama-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: bash scripts/build-llama-android.sh
 
@@ -84,6 +91,25 @@ jobs:
 
       - name: Unit tests and lint
         run: ./gradlew testDebugUnitTest lintDebug --continue
+
+      - name: Report test counts
+        if: always()
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          suites = [ElementTree.parse(f).getroot() for f in
+                    Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
+          counts = {key: sum(int(s.get(key, 0)) for s in suites)
+                    for key in ("tests", "failures", "errors", "skipped")}
+          print("::notice::JUnit " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+          for suite in suites:
+              for case in suite.findall("testcase"):
+                  if case.find("failure") is not None or case.find("error") is not None:
+                      print(f"::error::{case.get('classname')}.{case.get('name')}")
+          if counts["tests"] <= counts["skipped"]:
+              raise SystemExit("No unit tests executed")
 
       - name: Upload test and lint reports
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
