@@ -88,7 +88,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
                 if (!AudioOut.isCurrent(ticket) || c.isCanceled()) return@execute
                 c.execute().use { response ->
                     if (!response.isSuccessful) {
-                        problem(config, response.code, response.body?.string().orEmpty())
+                        problem(config, response.code)
                     } else if (config.id == "gemini") {
                         // Gemini sends the whole clip at once, as base64 inside JSON.
                         val (pcm, clipRate) = geminiAudio(response.body?.string().orEmpty())
@@ -208,15 +208,8 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
         }
     }
 
-    private fun problem(c: CloudVoiceConfig, code: Int, body: String): String {
+    private fun problem(c: CloudVoiceConfig, code: Int): String {
         if (c.id == "gemini" && code == 404) GeminiModels.forgetSpeech(c.apiKey)
-        val detail = runCatching {
-            val o = JSONObject(body)
-            o.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: o.optJSONObject("detail")?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: o.optString("message").takeIf { it.isNotBlank() }
-                ?: o.optString("detail").takeIf { it.isNotBlank() }
-        }.getOrNull() ?: body.take(160)
         val hint = when (code) {
             401, 403 -> "check the API key"
             402 -> "the account is out of credit"
@@ -224,7 +217,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
             429 -> "too many requests; try again shortly"
             else -> "error $code"
         }
-        return "${name(c)}: $hint. $detail".trim()
+        return "${name(c)}: $hint."
     }
 
     private fun name(c: CloudVoiceConfig) = com.jarvis.assistant.CLOUD_VOICES.firstOrNull { it.id == c.id }?.name ?: c.id

@@ -55,6 +55,20 @@ class RateLimitTest {
     }
 
     @Test
+    fun providerErrorBodiesStayOutOfExceptionsAndLogs() {
+        val marker = "private-response-marker"
+        refuse = { _, _ -> MockResponse().setResponseCode(401).setBody(marker) }
+        for (stream in listOf(false, true)) {
+            val client = session("test-only", "gemini-2.5-flash")
+            val error = org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+                if (stream) client.send("hi", emptyList()) {} else client.send("hi", emptyList())
+            }
+            assertEquals("HTTP 401 from Google Gemini", error.message)
+        }
+        assertTrue(org.robolectric.shadows.ShadowLog.getLogsForTag("JarvisAPI").none { marker in it.msg })
+    }
+
+    @Test
     fun aModelOutOfDailyRequestsIsSwappedForAnotherInsteadOfFailing() {
         refuse = { model, _ -> if (model == "gemini-2.5-flash") MockResponse().setResponseCode(429).setBody(perDay) else null }
         val statuses = mutableListOf<String>()

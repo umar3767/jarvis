@@ -99,10 +99,6 @@ class OpenAiCompatibleSession(
             response.use { resp ->
                 val text = resp.body?.string().orEmpty()
                 val bodyReadAt = SystemClock.elapsedRealtime()
-                if (!resp.isSuccessful) {
-                    Log.e("JarvisAPI", "HTTP ${resp.code} from ${config.preset.label}")
-                    throw IOException("HTTP ${resp.code} from ${config.preset.label}: ${text.take(500)}")
-                }
                 val parsed = JSONObject(text)
                 val parsedAt = SystemClock.elapsedRealtime()
                 Log.i(
@@ -177,11 +173,6 @@ class OpenAiCompatibleSession(
         val text = StringBuilder()
         try {
             execute(stream = true).use { resp ->
-                if (!resp.isSuccessful) {
-                    val err = resp.body?.string().orEmpty()
-                    Log.e("JarvisAPI", "HTTP ${resp.code}: $err")
-                    throw IOException("HTTP ${resp.code} from ${config.preset.label}: ${err.take(500)}")
-                }
                 val reader = (resp.body ?: throw IOException("Empty response")).byteStream().bufferedReader()
                 while (true) {
                     if (cancelled.get()) throw IOException("Cancelled")
@@ -270,6 +261,11 @@ class OpenAiCompatibleSession(
                     if (gemini) GeminiModels.limitMessage(limit)
                     else "${config.preset.label} is getting too many requests from your key right now. Give it a minute and try again.",
                 )
+            }
+            // Providers can echo credentials or private input in error bodies.
+            if (!response.isSuccessful) {
+                response.close()
+                throw IOException("HTTP ${response.code} from ${config.preset.label}")
             }
             return response
         }

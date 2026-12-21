@@ -164,8 +164,8 @@ object GeminiModels {
     private fun listModels(http: OkHttpClient, base: String, apiKey: String): List<String> {
         val request = Request.Builder().url("$base/models?pageSize=1000").header("x-goog-api-key", apiKey).get().build()
         return http.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("Couldn't list Gemini models (HTTP ${resp.code})")
             val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("Couldn't list Gemini models (HTTP ${resp.code}): ${text.take(300)}")
             val models = JSONObject(text).optJSONArray("models") ?: throw IOException("Gemini returned no models.")
             (0 until models.length()).map { models.getJSONObject(it) }.filter { m ->
                 val methods = m.optJSONArray("supportedGenerationMethods")

@@ -1,4 +1,5 @@
 import java.net.URI
+import java.nio.file.Files
 import java.security.MessageDigest
 
 plugins {
@@ -102,20 +103,24 @@ val sherpaSha256 = "633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13
 val fetchSherpaOnnx by tasks.registering {
     description = "Downloads the sherpa-onnx Android library from its GitHub releases."
     outputs.file(sherpaAar)
-    onlyIf { !sherpaAar.exists() }
+    outputs.upToDateWhen { false } // Verify restored CI and local caches too.
     doLast {
         val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-$sherpaVersion.aar"
-        logger.lifecycle("Downloading $url")
+
         val part = File(sherpaAar.path + ".part")
-        sherpaAar.parentFile.mkdirs()
-        URI(url).toURL().openStream().use { input -> part.outputStream().use { input.copyTo(it) } }
-        val digest = MessageDigest.getInstance("SHA-256").digest(part.readBytes())
+        val source = if (sherpaAar.exists()) sherpaAar else {
+            logger.lifecycle("Downloading $url")
+            sherpaAar.parentFile.mkdirs()
+            URI(url).toURL().openStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+            part
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(source.readBytes())
             .joinToString("") { "%02x".format(it) }
         if (digest != sherpaSha256) {
-            part.delete()
-            throw GradleException("sherpa-onnx download is corrupt (sha256 $digest)")
+            if (source == part) part.delete()
+            throw GradleException("Invalid SHA-256 for $source ($digest). Remove the corrupt file and rebuild.")
         }
-        part.renameTo(sherpaAar)
+        if (source == part) Files.move(part.toPath(), sherpaAar.toPath())
     }
 }
 
@@ -130,6 +135,11 @@ dependencies {
     // downloaded on the first build (too big to keep in git).
     implementation(files(sherpaAar).builtBy(fetchSherpaOnnx))
     implementation("org.apache.commons:commons-compress:1.27.1")
+    constraints {
+        implementation("org.apache.commons:commons-lang3:3.18.0") {
+            because("CVE-2025-48924 in the version pulled by Commons Compress")
+        }
+    }
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
