@@ -1,13 +1,35 @@
 # JARVIS — состояние разработки
 
-**01 FOUNDATION — завершён. Сборка, тесты и Lint прошли в GitHub Actions.** База master `b3228a3f79098b45ebe74ca4968ff7f0942dd206`. Первая локальная сборка — `83ec6763f088daf580d5d77ccea2087a354c1389`. Этап 02 не начат. Постоянные инструкции в [AGENTS.md](../AGENTS.md), карта архитектуры, риски и проверки HyperOS в [аудите](JARVIS_FOUNDATION.md).
+## 02 PORCELAIN — реализован для Full и Lite
+
+База `91fca69` с [оригиналом](../design/reference.html). Общий интерфейс добавлен в `5fc0bde`, после сравнения скриншотов с эталоном уточнены настройки и фон панели в `e3f4a0d`. Этап 03 не начат.
+
+- Главный экран, компактная панель, оглавление настроек, история и память используют Compose Foundation 1.7.8. Мастер настройки объединяет заголовок Compose с действующими шагами Android Views. Сохранены подробные настройки, редактор моделей, системные разрешения и управление сервисом. WebView для интерфейса не используется.
+- В меню доступны питание ассистента, модели, история и сценарии. «Голос», «Активация» и «Разрешения» открывают соответствующие разделы подробных настроек. Там же доступны профиль и повторное прохождение мастера. «Сообщения» открывает системное приложение сообщений. Подписи отражают реальную готовность и настройки. Часть исходных подписей и статусов осталась на английском.
+- GALLERY перенесён из `art(2)` на Android Canvas. Высоты 39 линий рассчитаны заранее. Пульсация с периодом 2,2 с и масштабом до 1,055 включается при прослушивании и работе с учётом видимости, системных анимаций и энергосбережения. В покое аниматор остановлен. Используются системные шрифты, метрики отличаются от браузерных.
+- Ponytail full, RTK, Android Skills для адаптивности и производительности Compose. Для HTML установлен отдельно `@playwright/cli` 0.1.27 со skills. После HTTP 403 при загрузке браузера использован Playwright с системным Chromium. В DOM для сравнения заменена только центральная графика PORCELAIN. На 320 и 390 px горизонтального переполнения нет. Проверены режимы прослушивания и уменьшенного движения. Исходный HTML не менялся.
+
+### Проверки и сборки
+
+- Локально прошли `./gradlew --max-workers=4 assembleDebug compileFullDebugUnitTestKotlin compileLiteDebugUnitTestKotlin`, `python3 scripts/check-apk-abis.py debug`, `apksigner verify` для всех восьми APK, actionlint и Gitleaks для изменений. Полные тесты и Lint вынесены на GitHub из-за HTTP 403 при загрузке Robolectric в этой среде.
+- [Первая проверка](https://github.com/umar3767/jarvis/actions/runs/50976995716) на `5fc0bde` прошла, 592 теста без сбоев и пропусков. При просмотре PNG обнаружены отличия в выравнивании значений, подзаголовке настроек и затемнении за панелью.
+- Итоговая проверка — [GitHub Actions](https://github.com/umar3767/jarvis/actions/runs/50978608927) для `e3f4a0d961d5018d1729fba5649e56ac0bc7344c`. Запуск `gh workflow run ci.yml --ref master -f build_llama=false -f publish_screenshots=true`.
+- На итоговом коммите прошли `assembleDebug`, проверка ABI и подписей, `testFullDebugUnitTest testLiteDebugUnitTest lintFullDebug lintLiteDebug --continue`. По JUnit XML суммарно **592 теста, 0 сбоев, 0 ошибок, 0 пропусков**. [Отчёты](https://github.com/umar3767/jarvis/actions/runs/50978608927/artifacts/17513293176).
+- [Архив APK](https://github.com/umar3767/jarvis/actions/runs/50978608927/artifacts/17513418195) содержит Full и Lite, ARM64, ARMv7, x86_64, universal и SHA256SUMS. Для Redmi подходят `full/debug/app-full-arm64-v8a-debug.apk` и `lite/debug/app-lite-arm64-v8a-debug.apk`. Это отладочные сборки без необязательного llama-server. Для загрузки артефактов требуется вход в GitHub. Подписи разных запусков могут различаться.
+- [Семь PNG для просмотра](https://github.com/umar3767/jarvis/tree/c392d8cf73fadf5e8d2370d91aa5679ccb926dbd) и [все скриншоты](https://github.com/umar3767/jarvis/actions/runs/50978608927/artifacts/17513731947). На итоговых изображениях проверены главный экран на обеих ширинах, настройки, панель, приветствие, память и история.
+- Снимки получены из нативного рендера Robolectric API 34 на тестовых данных. Главный экран проверяется также на 320 × 640 dp. При ручном запуске на master можно сохранить семь PNG Full в отдельной ветке скриншотов. Только эта задача получает право записи. Артефакт screenshots содержит обе версии.
+- На физическом Redmi Note 13 4G с HyperOS остаётся проверить установку с Play Protect, размеры шрифтов, вырезы и клавиатуру, управление голосом, системные панели, плавность и расход батареи. Устройства в ADB нет. До миграции в Keystore не вводить реальные ключи в debug APK.
+
+## Архив этапа 01
+
+**01 FOUNDATION — завершён. Сборка, тесты и Lint прошли в GitHub Actions.** База master `b3228a3f79098b45ebe74ca4968ff7f0942dd206`. Первая локальная сборка — `83ec6763f088daf580d5d77ccea2087a354c1389`. Постоянные инструкции в [AGENTS.md](../AGENTS.md), карта архитектуры, риски и проверки HyperOS в [аудите](JARVIS_FOUNDATION.md).
 
 ## Что изменено
 
 - Сохранены архитектура, UI и персона исходного приложения. Удалена выдача тел HTTP-ошибок чата, списка моделей Gemini и облачной озвучки. Добавлен тест для обычного и потокового чата в RateLimitTest. Выполнен в итоговом прогоне Robolectric.
 - Проверен SHA-256 wrapper JAR по services.gradle.org, добавлен официальный SHA-256 дистрибутива Gradle. Sherpa-ONNX проверяется также после восстановления кэша. Ограничение версии Commons Lang устраняет использование 3.16.0 с CVE-2025-48924.
 - Существующий CI на push в master/main, PR и ручной запуск дополнен установкой SDK, фиксацией Actions на SHA, проверкой подписи и SHA256SUMS. Артефакт jarvis-debug-apk передаётся до тестов. Ошибки тестов и Lint по-прежнему делают запуск неуспешным. Удалённые результаты приведены ниже.
-- Ponytail full. Из [android/skills](https://github.com/android/skills/tree/8e780adf75c24cefcd8d0f239c4b9cd0a4227724) скопированы только adaptive, jetpack-compose-performance и testing-setup с references и Apache-2.0. Содержимое сверено с upstream, сохранены пробелы оригинала в двух Markdown-файлах. RTK 1.4.0 x86_64 Linux установлен в ~/.local/bin, SHA-256 архива сверена с GitHub Releases. Выполнены `rtk --version`, `rtk git status -sb`, `rtk gain` без хуков. Playwright отложен по JARVIS_TOOLCHAIN.md до работы с исходным HTML.
+- Ponytail full. Из [android/skills](https://github.com/android/skills/tree/8e780adf75c24cefcd8d0f239c4b9cd0a4227724) скопированы только adaptive, jetpack-compose-performance и testing-setup с references и Apache-2.0. Содержимое сверено с upstream, сохранены пробелы оригинала в двух Markdown-файлах. RTK 1.4.0 x86_64 Linux установлен в ~/.local/bin, SHA-256 архива сверена с GitHub Releases. Выполнены `rtk --version`, `rtk git status -sb`, `rtk gain` без хуков. На этапе 01 Playwright не требовался.
 
 ## Локальная проверка
 
@@ -44,7 +66,7 @@ classes=$(grep -L -E 'Robolectric|RealEngine' $(find app/src/test -name '*Test.k
 - [Архив jarvis-debug-apk](https://github.com/umar3767/jarvis/actions/runs/50872579417/artifacts/17467689197) содержит app-arm64-v8a-debug.apk, app-universal-debug.apk, две другие ABI и SHA256SUMS. SHA-256 ZIP по API GitHub — `797588de7739debca4a82dfcac44c7554eef55af08c4387c226c2b48db1ce1af`. Срок хранения по API до 21 марта 2027. [Отчёты](https://github.com/umar3767/jarvis/actions/runs/50872579417/artifacts/17469826478) и [скриншоты](https://github.com/umar3767/jarvis/actions/runs/50872579417/artifacts/17469073180). Для скачивания нужен вход в GitHub. Суммы прежних локальных APK выше относятся только к тем файлам.
 - Публикация подтверждена через шаги CI и API артефактов. Обратное скачивание ZIP из облачной среды блокируется на хосте хранения GitHub (403). Используются артефакты Actions, отдельный Release не опубликован. Прокси вернул 403 на uploads.github.com, пустой черновик удалён.
 
-Остаются проверки на физическом Redmi Note 13 4G с HyperOS по [плану аудита](JARVIS_FOUNDATION.md). До миграции в Keystore не использовать реальные ключи в debug APK. Этап 02 PORCELAIN не начат. Для него потребуется отдельное задание и оригинал JARVIS_Light_Collection.html.
+Остаются проверки на физическом Redmi Note 13 4G с HyperOS по [плану аудита](JARVIS_FOUNDATION.md). До миграции в Keystore не использовать реальные ключи в debug APK.
 
 ## Дополнение к FOUNDATION — HyperOS и Play Protect
 
@@ -53,4 +75,4 @@ classes=$(grep -L -E 'Robolectric|RealEngine' $(find app/src/test -name '*Test.k
 - Локально выполнены `./gradlew --max-workers=4 assembleDebug compileFullDebugUnitTestKotlin compileLiteDebugUnitTestKotlin`, `python3 scripts/check-apk-abis.py debug`, проверка подписей восьми APK и сравнение манифестов ARM64 через aapt. Имена разрешений и компонентов Full совпадают с предыдущей версией.
 - [GitHub Actions](https://github.com/umar3767/jarvis/actions/runs/50879118098) на 62ea1e6 завершён успешно. Для Full и Lite прошли сборка, проверки ABI, подписей и Lint. Суммарно 586 тестов JUnit, без ошибок и пропусков. Сборки debug без необязательного llama-server.
 - [Архив с ARM64 и SHA256SUMS](https://github.com/umar3767/jarvis/actions/runs/50879118098/artifacts/17472391801) хранится до 21 марта 2027 по API GitHub. Пути внутри архива приведены в README. Не смешивайте APK разных сборок при обновлении из-за возможного различия отладочных подписей.
-- Телефон к ADB не подключён. На Redmi с включённым Play Protect проверить совместную установку, раздельные настройки, отказ и выдачу разрешения микрофона, отсутствие запросов управления телефоном в Lite и сохранение функций Full. Проверять голос по очереди. При блокировке остановиться и записать текст предупреждения и версию HyperOS. Прохождение Play Protect не подтверждено. Этап 02 не начат.
+- Телефон к ADB не подключён. На Redmi с включённым Play Protect проверить совместную установку, раздельные настройки, отказ и выдачу разрешения микрофона, отсутствие запросов управления телефоном в Lite и сохранение функций Full. Проверять голос по очереди. При блокировке остановиться и записать текст предупреждения и версию HyperOS. Прохождение Play Protect не подтверждено.
