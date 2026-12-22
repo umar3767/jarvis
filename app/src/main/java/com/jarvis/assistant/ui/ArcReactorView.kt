@@ -19,7 +19,7 @@ class ArcReactorView @JvmOverloads constructor(context: Context, attrs: Attribut
     var mode = Mode.OFF
         set(value) { if (field != value) { field = value; updateMotion() } }
     var animate = true
-        set(value) { field = value; updateMotion() }
+        set(value) { if (field != value) { field = value; updateMotion() } }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val pulse = ValueAnimator.ofFloat(1f, 1.055f).apply {
@@ -57,11 +57,10 @@ class ArcReactorView @JvmOverloads constructor(context: Context, attrs: Attribut
         canvas.scale(scale, scale)
         canvas.translate(-100f, -100f)
         stroke.strokeWidth = 1.3f
-        for (j in heights.indices) {
-            stroke.color = if (j % 5 == 0) 0xff79886d.toInt() else 0xff292e28.toInt()
-            val x = 13f + j * 4.6f
-            canvas.drawLine(x, 100 - heights[j], x, 100 + heights[j], stroke)
-        }
+        stroke.color = 0xff292e28.toInt()
+        canvas.drawLines(ink, stroke)
+        stroke.color = 0xff79886d.toInt()
+        canvas.drawLines(sage, stroke)
         stroke.strokeWidth = 1f
         stroke.color = 0xff999999.toInt()
         canvas.drawLines(marks, stroke)
@@ -69,10 +68,23 @@ class ArcReactorView @JvmOverloads constructor(context: Context, attrs: Attribut
     }
 
     private companion object {
-        val heights = FloatArray(39) { j ->
-            val d = (j - 19) / 10.0
-            (3 + 58 * exp(-d * d) * abs(sin(j * .62))).toFloat()
+        private fun lines(accent: Boolean): FloatArray {
+            val result = FloatArray(4 * if (accent) 8 else 31)
+            var i = 0
+            for (j in 0 until 39) {
+                if ((j % 5 == 0) != accent) continue
+                val d = (j - 19) / 10.0
+                val height = (3 + 58 * exp(-d * d) * abs(sin(j * .62))).toFloat()
+                val x = 13f + j * 4.6f
+                result[i++] = x
+                result[i++] = 100 - height
+                result[i++] = x
+                result[i++] = 100 + height
+            }
+            return result
         }
+        val ink = lines(false)
+        val sage = lines(true)
         val marks = floatArrayOf(10f,25f,18f,25f,14f,21f,14f,29f,182f,175f,190f,175f,186f,171f,186f,179f)
     }
 }

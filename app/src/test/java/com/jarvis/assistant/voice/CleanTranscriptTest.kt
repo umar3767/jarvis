@@ -97,4 +97,17 @@ class CleanTranscriptTest {
         assertFalse(VoiceInput.soundsLikeStop("Here is what I found on the weather today."))
         assertFalse(VoiceInput.soundsLikeStop("Done. I sent your wife a message on WhatsApp."))
     }
+
+    @Test fun russianWakeAndStopVariantsRespectCommandBoundaries() {
+        for (input in listOf("Джарвиз, включи фонарик", "Эй, Джарвес включи фонарик", "Джа вис включи фонарик"))
+            assertEquals(input, "Включи фонарик", c(input))
+        for (input in listOf("Стоп!", "Джарвис, стоп", "стоп пожалуйста", "пожалуйста стоп", "стоп стоп", "джар вис стоп", "замолчи", "отмена")) {
+            assertTrue(input, VoiceInput.isStopCommand(input))
+            assertTrue(input, com.jarvis.assistant.tasks.TaskControl.parse(input) is com.jarvis.assistant.tasks.TaskControl.Cancel)
+        }
+        for (input in listOf("стоп-кран", "стоп музыка", "знак стоп", "стопка", "не говори стоп", "Сто рублей")) {
+            assertFalse(input, VoiceInput.isStopCommand(input))
+            assertEquals(null, com.jarvis.assistant.tasks.TaskControl.parse(input))
+        }
+    }
 }

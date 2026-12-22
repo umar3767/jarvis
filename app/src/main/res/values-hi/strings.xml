@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="phone_control_service">Jarvis फ़ोन नियंत्रण</string>
     <string name="save">सहेजें</string>
     <string name="cancel">रद्द करें</string>
     <string name="delete">हटाएं</string>

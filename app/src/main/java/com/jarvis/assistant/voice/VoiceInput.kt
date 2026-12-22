@@ -61,6 +61,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
     /** Set by [release]; a model load still in progress must not bring the microphone back. */
     @Volatile private var released = false
     private var thread: Thread? = null
+    @Volatile private var activeRecorder: AudioRecord? = null
 
     /** Bumped by every start() and stop(), so a microphone thread that is still winding down can never run beside a new one. */
     @Volatile private var generation = 0
@@ -109,10 +110,10 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
 
     // Command state, touched by the audio thread and main thread.
     private val lock = Any()
-    private var command: CommandSession? = null
+    @Volatile private var command: CommandSession? = null
 
     /** Text recognised so far in the current command, or "" when not transcribing. */
-    val partialText: String get() = synchronized(lock) { command?.text.orEmpty() }
+    val partialText: String get() = command?.text.orEmpty()
 
     /**
      * True once the user has made speech-like sound since the wake word. Unlike [partialText] this
@@ -143,11 +144,12 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
      */
     fun listenWhileSpeaking(spoken: String, bargeIn: (stop: Boolean) -> Unit) {
         onBargeIn = bargeIn
+        val tokens = words(spoken)
         val custom = customWakePhrase
-        speakingSaysName = (custom.isNotEmpty() && " ${words(spoken).joinToString(" ")} ".contains(" ${custom.lowercase()} ")) ||
-            words(spoken).any { it.length >= 4 && (editDistance(it, "jarvis") <= 1 || editDistance(it, "джарвис") <= 1) }
-        speakingSaysStop = soundsLikeStop(spoken)
-        speakingWords = words(spoken).toSet()
+        speakingSaysName = (custom.isNotEmpty() && " ${tokens.joinToString(" ")} ".contains(" ${custom.lowercase()} ")) ||
+            tokens.any { it.length in 4..8 && (editDistance(it, "jarvis") <= 1 || editDistance(it, "джарвис") <= 1) }
+        speakingSaysStop = soundsLikeStop(tokens)
+        speakingWords = tokens.toSet()
         muted = false
     }
 
@@ -168,8 +170,8 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         waiting += ready
         if (waiting.size > 1) return
         val ru = File(context.filesDir, "asr-ru")
-        val available = russian && RussianVoice.speechReady(context.filesDir)
         Thread {
+            val available = russian && RussianVoice.speechReady(context.filesDir)
             val errors = mutableListOf<String>()
             if (spotter == null && (if (russian) available else WakeModel.isInstalled(context))) {
                 try {
@@ -229,8 +231,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
             }
             if (released) {
                 // Turned off while loading: free what was just loaded and stay quiet.
-                spotter?.release(); spotter = null
-                recognizer?.release(); recognizer = null
+                releaseModels()
                 return@Thread
             }
             main.post {
@@ -246,21 +247,41 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         if (released || running || (spotter == null && recognizer == null)) return
         running = true
         val gen = ++generation
-        thread = Thread({ loop(gen) }, "jarvis-mic").apply { start() }
+        val previous = thread?.takeIf { it.isAlive }
+        thread = Thread({
+            previous?.join()
+            if (alive(gen)) loop(gen)
+        }, "jarvis-mic").apply { start() }
     }
 
     /** Closes the microphone (e.g. so Google's recognizer can use it). */
     fun stop() {
         running = false
         generation++
-        thread?.let { if (it !== Thread.currentThread()) it.join(1500) }
-        thread = null
+        // Unblock AudioRecord.read before waiting. A slow driver must not stall the UI.
+        runCatching { activeRecorder?.stop() }
+        thread?.let { if (it !== Thread.currentThread()) it.join(150) }
+        if (released) {
+            speakingWords = null
+            lastEchoHeard = ""
+            onBargeIn = null
+        }
     }
 
     fun release() {
         released = true
+        waiting.clear()
         stop()
-        cancelCommand()
+        val previous = thread
+        val cleanup = {
+            cancelCommand()
+            releaseModels()
+        }
+        if (previous?.isAlive == true) Thread({ previous.join(); cleanup() }, "jarvis-mic-close").start()
+        else cleanup()
+    }
+
+    @Synchronized private fun releaseModels() {
         spotter?.release(); spotter = null
         recognizer?.release(); recognizer = null
     }
@@ -290,7 +311,10 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
 
     private class CommandSession(val stream: OnlineStream, val silenceTimeoutMs: Long, val onResult: (String?) -> Unit, val echo: Set<String>?, val wakePhrase: String) {
         val pending = ArrayList<FloatArray>()
-        var text = ""
+        @Volatile var text = ""
+        var transcript: String? = null
+        var continuing = false
+        var stop = false
         var samples = 0L
         var lastChangeAt = 0L
     }
@@ -341,7 +365,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                     Log.w(TAG, "microphone restart: $exit (attempt $failures)")
                     if (failures >= 2 || exit == MicExit.BLOCKED) {
                         micProblemReported = true
-                        main.post { onMicProblem?.invoke(exit.name.lowercase(), failures) }
+                        main.post { if (alive(gen)) onMicProblem?.invoke(exit.name.lowercase(), failures) }
                     }
                     var waited = 0L
                     val pause = (500L * failures).coerceAtMost(5000L)
@@ -378,13 +402,16 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                 if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } else null
             }.getOrNull()
             if (record.state != AudioRecord.STATE_INITIALIZED) return MicExit.FAILED
+            if (!alive(gen)) return MicExit.STOPPED
             record.startRecording()
+            activeRecorder = record
             val pcm = ShortArray(SAMPLE_RATE / 10) // 100 ms
             var errorReads = 0
             var zeroReads = 0
             var reads = 0
             while (alive(gen)) {
                 val n = record.read(pcm, 0, pcm.size)
+                if (!alive(gen)) break
                 if (n < 0) {
                     if (n == AudioRecord.ERROR_DEAD_OBJECT || ++errorReads >= MAX_READ_ERRORS) return MicExit.FAILED
                     Thread.sleep(20)
@@ -400,7 +427,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                 if (reads % 3 == 0 && wantsEchoCancellation() != openedWithEcho) return MicExit.RESTART
                 if (reads == 10 && micProblemReported) {
                     micProblemReported = false
-                    main.post { onMicProblem?.invoke("ok", 0) } // a second of real audio: the microphone is back
+                    main.post { if (alive(gen)) onMicProblem?.invoke("ok", 0) } // a second of real audio: the microphone is back
                 }
                 if (detectSilence) {
                     // Android hands a blocked app endless exact zeros instead of an error.
@@ -422,7 +449,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                         if (afterWake.size < 50) afterWake += samples // up to 5 s
                         return@synchronized null to null
                     }
-                    c to c?.pending?.toList()?.also { c.pending.clear() }
+                    c to c?.pending?.takeIf { it.isNotEmpty() }?.toList()?.also { c.pending.clear() }
                 }
                 if (session != null) {
                     if (!backlog.isNullOrEmpty()) {
@@ -469,14 +496,18 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                 }
             }
         } catch (e: Throwable) {
+            if (!alive(gen)) return MicExit.STOPPED
             Log.e(TAG, "microphone loop failed", e)
             val session = synchronized(lock) { command.also { command = null } }
-            session?.let { s -> main.post { s.onResult(null) } }
+            session?.let { s -> main.post { if (alive(gen)) s.onResult(null) } }
             return MicExit.FAILED
         } finally {
+            if (activeRecorder === record) activeRecorder = null
             runCatching { record?.stop() }
             record?.release()
             echoCanceller?.release()
+            recent.clear()
+            sinceSpeaking.clear()
             wakeStream?.release()
             echoStream?.release(); echoStream = null; echoFor = null
             stopStream?.release(); stopStream = null
@@ -502,7 +533,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         sinceSpeaking.addLast(samples)
         while (sinceSpeaking.size > 30) sinceSpeaking.removeFirst() // 3 s
         if (!speakingSaysStop && heardStop(samples)) {
-            synchronized(echoLog) { echoLog += "stop [keyword]" }
+            noteEcho("stop [keyword]")
             val callback = onBargeIn
             speakingWords = null
             onBargeIn = null
@@ -513,15 +544,21 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         stream.acceptWaveform(samples, SAMPLE_RATE)
         while (asr.isReady(stream)) asr.decode(stream)
         val heard = asr.getResult(stream).text
-        lastEchoHeard = heard
+        lastEchoHeard = if (heard.isBlank()) "" else "speech"
         if (!isBargeIn(heard, spoken)) {
             if (asr.isEndpoint(stream)) {
-                if (heard.isNotBlank()) synchronized(echoLog) { echoLog += heard; if (echoLog.size > 20) echoLog.removeAt(0) }
+                if (heard.isNotBlank()) noteEcho("echo")
                 asr.reset(stream)
             }
             return false
         }
-        synchronized(echoLog) { echoLog += "$heard [interrupt]" }
+        noteEcho("interrupt")
+        if (RussianStop.matches(heard)) {
+            val callback = onBargeIn
+            stopListeningWhileSpeaking()
+            if (callback != null) main.post { if (!released) callback(true) }
+            return true
+        }
         val callback = onBargeIn
         synchronized(lock) {
             afterWake.clear()
@@ -534,6 +571,11 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         speechSinceWake = true
         if (callback != null) main.post { if (!released) callback(false) }
         return true
+    }
+
+    private fun noteEcho(event: String) = synchronized(echoLog) {
+        if (echoLog.size >= 20) echoLog.removeAt(0)
+        echoLog += event
     }
 
     private fun heardStop(samples: FloatArray): Boolean {
@@ -554,21 +596,29 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         session.stream.acceptWaveform(samples, SAMPLE_RATE)
         while (asr.isReady(session.stream)) asr.decode(session.stream)
         session.samples += samples.size
-        val heard = stripEcho(asr.getResult(session.stream).text, session.echo)
-        val text = clean(if (russian) heard.removePrefix("слушаю ").takeUnless { it == "слушаю" }.orEmpty() else heard, session.wakePhrase)
-        if (text != session.text) {
-            session.text = text
-            session.lastChangeAt = session.samples
+        val raw = asr.getResult(session.stream).text
+        if (raw != session.transcript) {
+            session.transcript = raw
+            val heard = stripEcho(raw, session.echo)
+            val text = clean(if (russian) heard.removePrefix("слушаю ").takeUnless { it == "слушаю" }.orEmpty() else heard, session.wakePhrase)
+            if (text != session.text) {
+                session.text = text
+                session.continuing = endsMidSentence(text)
+                session.stop = russian && RussianStop.matches(text)
+                session.lastChangeAt = session.samples
+            }
         }
+        val text = session.text
         val ms = { s: Long -> s * 1000 / SAMPLE_RATE }
         val quietFor = ms(session.samples - session.lastChangeAt)
         // "Open YouTube and ..." is not finished, however long the pause: the model's own end-of-speech is ignored then.
-        val continuing = endsMidSentence(text)
+        val continuing = session.continuing
         val done = when {
             text.isEmpty() -> ms(session.samples) >= session.silenceTimeoutMs        // nobody spoke
             ms(session.samples) >= MAX_COMMAND_MS -> true
             !continuing && asr.isEndpoint(session.stream) -> true                    // model heard the end
-            quietFor >= silenceNeededMs(text) -> true                                // words stopped changing
+            session.stop && quietFor >= 500L -> true
+            quietFor >= (if (continuing) CONTINUATION_MS else END_OF_SPEECH_MS) -> true                                // words stopped changing
             else -> false
         }
         if (!done) return
@@ -607,16 +657,19 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         /** Words that mean "be quiet" when said over Jarvis. */
         val STOP_WORDS = setOf("стоп", "отмена", "остановись", "замолчи", "хватит", "stop", "wait", "cancel", "quiet", "enough", "pause", "hold", "shush")
 
+        private val whitespace = Regex("""\s+""")
+
         /** Lower-case words, letters and apostrophes only. */
         fun words(text: String): List<String> =
-            text.lowercase().split(Regex("\\s+")).map { w -> w.filter { it.isLetter() || it == '\'' } }.filter { it.isNotEmpty() }
+            text.lowercase().split(whitespace).map { w -> w.filter { it.isLetter() || it == '\'' } }.filter { it.isNotEmpty() }
 
         /**
          * Whether a sentence Jarvis is about to say contains something the "stop" keyword could mistake
          * for "stop" ("top", "stock", "start", "story"…). For those sentences the keyword is switched off.
          */
-        fun soundsLikeStop(spoken: String): Boolean {
-            val ws = words(spoken)
+        fun soundsLikeStop(spoken: String) = soundsLikeStop(words(spoken))
+
+        private fun soundsLikeStop(ws: List<String>): Boolean {
             return ws.withIndex().any { (i, w) ->
                 w.startsWith("стоп") || w.startsWith("отмен") || w.startsWith("st") && w.length >= 3 && w[2] in "aeiouy" ||               // stop, stock, start, story, step
                     w.startsWith("top") ||                                                  // top
@@ -626,7 +679,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
 
         /** Whether [word] is something Jarvis said: the same word, nearly, or part of a longer one. */
         private fun isEcho(word: String, spoken: Set<String>) = spoken.any {
-            it == word || (word.length >= 4 && editDistance(word, it) <= 1) || (word.length >= 3 && it.length > word.length && word in it)
+            it == word || (word.length >= 4 && kotlin.math.abs(it.length - word.length) <= 1 && editDistance(word, it) <= 1) || (word.length >= 3 && it.length > word.length && word in it)
         }
 
         /** Whether [heard] is someone talking over Jarvis, rather than Jarvis hearing itself say [spoken]. */
@@ -640,7 +693,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         /** Drops Jarvis's own words (picked up as echo) from the start of [text]. */
         fun stripEcho(text: String, echo: Set<String>?): String {
             if (echo == null) return text
-            val ws = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val ws = text.trim().split(whitespace).filter { it.isNotEmpty() }
             var i = 0
             while (i < ws.size && words(ws[i]).firstOrNull()?.let { w -> isEcho(w, echo) } == true) i++
             return ws.drop(i).joinToString(" ")
@@ -649,16 +702,18 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         /** "Stop", "never mind" and the like: the user wants Jarvis to stop, not to do something. */
         fun isStopCommand(text: String): Boolean {
             val t = words(text).joinToString(" ")
-            return t in setOf("стоп", "отмена", "отмени", "остановись", "замолчи", "хватит", "stop", "stop it", "stop that", "stop talking", "cancel", "cancel that", "never mind", "nevermind",
-                "shut up", "be quiet", "quiet", "enough", "that's enough", "thats enough", "okay stop", "ok stop", "wait", "hold on", "no stop")
+            return RussianStop.matches(text) || t in stopPhrases
         }
+        private val stopPhrases = setOf("stop", "stop it", "stop that", "stop talking", "cancel", "cancel that", "never mind", "nevermind",
+                "shut up", "be quiet", "quiet", "enough", "that's enough", "thats enough", "okay stop", "ok stop", "wait", "hold on", "no stop")
         private const val MIN_SPEECH_LEVEL = 0.02f
 
         private fun rms(x: FloatArray) = MicGain.rms(x)
         /** The longest command: long enough for several steps said in one go. */
         const val MAX_COMMAND_MS = 30_000L
 
-        private val RU_NAMES = setOf("жарвис", "чарвис", "джавис", "джарвист", "жарвист", "шарвис", "джервис", "тарвис")
+        private val RU_NAMES = setOf("чарльвис", "джарыш", "джарвиз", "джавес", "джарвес", "джарвис", "жарвис", "чарвис", "джавис", "джарвист", "жарвист", "шарвис", "джервис", "тарвис")
+        private val greetings = setOf("эй", "привет", "слушай")
         private val LEADING_YES = Regex("^(?i)yes[,.!?]*\\s+")
 
         /**
@@ -667,7 +722,8 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
          * "Page Arvis"), so any of the first three words within one letter of "jarvis" counts.
          */
         fun clean(raw: String, wakePhrase: String = ""): String {
-            val words = raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (raw.isBlank()) return ""
+            val words = raw.trim().split(whitespace)
             var cut = 0
             if (wakePhrase.isNotEmpty()) {
                 // The pre-roll can start partway through a long wake phrase.
@@ -680,14 +736,15 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                     val one = letters(words[i])
                     val two = if (i + 1 < words.size) one + letters(words[i + 1]) else ""
                     when {
-                        one == "джарвис" || (i == 0 && one in RU_NAMES) -> { cut = i + 1; break }
-                        two == "джарвис" -> { cut = i + 2; break }
-                        one.length >= 4 && editDistance(one, "jarvis") <= 1 -> { cut = i + 1; break }
-                        two.length >= 5 && editDistance(two, "jarvis") <= 1 -> { cut = i + 2; break } // "jar vis"
+                        one == "джарвис" || (one in RU_NAMES && (i == 0 || i == 1 && letters(words[0]) in greetings)) -> { cut = i + 1; break }
+                        two == "джарвис" || (i == 0 && two in RU_NAMES) -> { cut = i + 2; break }
+                        one.length in 5..7 && one.all { it in 'a'..'z' } && editDistance(one, "jarvis") <= 1 -> { cut = i + 1; break }
+                        two.length in 5..7 && two.all { it in 'a'..'z' } && editDistance(two, "jarvis") <= 1 -> { cut = i + 2; break } // "jar vis"
                     }
                 }
             }
-            val rest = words.drop(cut).joinToString(" ").trimStart(',', '.', '!', '?', ' ')
+            val rest = (if (cut == 0 && raw.trim() == raw && raw.indexOf("  ") < 0 && raw.none { it.isWhitespace() && it != ' ' }) raw
+                else words.drop(cut).joinToString(" ")).trimStart(',', '.', '!', '?', ' ')
             return LEADING_YES.replace(rest, "").trim().replaceFirstChar { it.uppercase() }
         }
 

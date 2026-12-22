@@ -23,7 +23,9 @@ class CommandListener(private val context: Context) {
      * inside Hindi sentences) and may answer in Devanagari or Roman letters; the command router accepts both.
      */
     private fun local() = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-    fun available(offline: Boolean) = if (offline) local() else SpeechRecognizer.isRecognitionAvailable(context) || local()
+    fun available(offline: Boolean) = try {
+        if (offline) local() else SpeechRecognizer.isRecognitionAvailable(context) || local()
+    } catch (_: RuntimeException) { false }
 
     fun listen(language: String?, onResult: (String?) -> Unit) = listen(language, false, onResult)
 
@@ -43,10 +45,10 @@ class CommandListener(private val context: Context) {
             if (delivered || recognizer !== r) return
             delivered = true
             recognizer = null
-            r.destroy()
+            runCatching { r.destroy() }
             onResult(text)
         }
-        r.setRecognitionListener(object : RecognitionListener {
+        val listener = object : RecognitionListener {
             override fun onResults(results: Bundle?) {
                 // Google returns several guesses. Take the first one Jarvis can act on, not just the first one.
                 val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
@@ -71,7 +73,7 @@ class CommandListener(private val context: Context) {
             override fun onEndOfSpeech() = Unit
             override fun onPartialResults(partialResults: Bundle?) = Unit
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
@@ -83,12 +85,15 @@ class CommandListener(private val context: Context) {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language)
         }
         if (language == "ru-RU" || offline) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        try { r.startListening(intent) } catch (_: RuntimeException) { deliver(null) }
+        try {
+            r.setRecognitionListener(listener)
+            r.startListening(intent)
+        } catch (_: RuntimeException) { deliver(null) }
     }
 
     fun cancel() {
         val old = recognizer
         recognizer = null
-        old?.destroy()
+        runCatching { old?.destroy() }
     }
 }

@@ -143,4 +143,39 @@ class PrivacyBoundaryTest {
             factory.createSocket().connect(InetSocketAddress.createUnresolved("localhost", 80), 500)
         }
     }
+
+    @Test fun stickyRestartNeverReplaysACommandAndStopsWhenSwitchedOff() {
+        settings.wakeWordEnabled = false
+        settings.switchedOn = true
+        val service = Robolectric.buildService(JarvisService::class.java).create()
+        try {
+            val instance = service.get()
+            assertEquals(android.app.Service.START_STICKY, instance.onStartCommand(null, 0, 1))
+            instance.onTrimMemory(20)
+            instance.onTrimMemory(15)
+            assertNull(JarvisService.lastTask)
+            settings.switchedOn = false
+            assertEquals(android.app.Service.START_NOT_STICKY, instance.onStartCommand(null, 0, 2))
+        } finally { service.destroy() }
+        assertFalse(JarvisService.running)
+    }
+
+    @Test fun revokedMicrophoneRejectsNewWork() {
+        val controller = Robolectric.buildService(JarvisService::class.java).create()
+        try {
+            shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+            assertEquals(android.app.Service.START_NOT_STICKY, request(controller.get(), "включи фонарик"))
+            assertNull(JarvisService.lastTask)
+        } finally { controller.destroy() }
+    }
+
+    @Test fun noActiveNetworkExcludesRemoteModels() {
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        shadowOf(cm).setActiveNetworkInfo(null)
+        assertTrue(com.jarvis.assistant.ai.Connectivity.disconnected(app))
+        settings.aiMode = AiMode.AUTO
+        settings.saveProfile(ModelProfile(name = "Cloud", providerId = "custom", baseUrl = "https://example.org/v1", apiKey = "dummy", model = "test"))
+        val router = AiRouter(app, settings, LocalServerManager(app, settings), { memory })
+        for (kind in TaskKind.entries) assertTrue(router.plan("hello", kind).isEmpty())
+    }
 }

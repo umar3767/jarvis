@@ -1,14 +1,14 @@
 <resources>
-    <string name="guide_topics">Try “show me how to change text size”, “use dark mode”, or “change notifications for Clock”.</string>
-    <string name="guide_name_app">Name the app you want to change. For example, “Show me how to change notifications for Clock”.</string>
-    <string name="guide_dark">Tap the highlighted Dark theme control to change its setting.</string>
-    <string name="guide_dark_find">Scroll to Dark theme or Dark mode in Display.</string>
-    <string name="guide_font_page">Tap the highlighted row to open text size settings.</string>
-    <string name="guide_font_find">Look for Font size or Display size and text. Scroll if necessary.</string>
-    <string name="guide_font_slider">Drag the highlighted Font size slider until the preview is comfortable to read.</string>
-    <string name="guide_notifications">Tap the highlighted switch to allow or silence notifications for this app.</string>
-    <string name="guide_notifications_find">Look for the main switch for this app’s notifications.</string>
-    <string name="guide_changed">Setting changed. You can adjust it again on this screen.</string>
-    <string name="guide_unavailable">I couldn’t open that Settings page on this phone.</string>
-    <string name="guide_ended">Guide ended.</string>
+    <string name="guide_topics">Спросите, как изменить размер шрифта, включить тёмную тему или настроить уведомления.</string>
+    <string name="guide_name_app">Укажите приложение, например «Покажи, как настроить уведомления для Часов».</string>
+    <string name="guide_dark">Нажмите выделенный переключатель тёмной темы.</string>
+    <string name="guide_dark_find">Найдите тёмную тему в настройках экрана.</string>
+    <string name="guide_font_page">Нажмите выделенную строку для настройки размера текста.</string>
+    <string name="guide_font_find">Найдите размер шрифта или масштаб экрана. При необходимости прокрутите страницу.</string>
+    <string name="guide_font_slider">Переместите ползунок до удобного размера текста.</string>
+    <string name="guide_notifications">Нажмите выделенный переключатель уведомлений приложения.</string>
+    <string name="guide_notifications_find">Найдите главный переключатель уведомлений приложения.</string>
+    <string name="guide_changed">Настройка изменена. Её можно изменить снова на этом экране.</string>
+    <string name="guide_unavailable">Не удалось открыть этот раздел настроек.</string>
+    <string name="guide_ended">Подсказки завершены.</string>
 </resources>

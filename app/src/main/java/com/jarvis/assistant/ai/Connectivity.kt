@@ -7,8 +7,15 @@ import android.net.NetworkCapabilities
 object Connectivity {
     /** True on a metered connection (mobile data, or Wi-Fi marked as metered). */
     fun isMetered(context: Context): Boolean = try {
-        context.applicationContext.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: false
-    } catch (_: SecurityException) {
+        context.applicationContext.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
+    } catch (_: RuntimeException) {
+        true
+    }
+
+    /** Distinguish an absent network from a connected but unvalidated network. */
+    fun disconnected(context: Context): Boolean = try {
+        context.getSystemService(ConnectivityManager::class.java)?.let { it.activeNetwork == null } == true
+    } catch (_: RuntimeException) {
         false
     }
 

@@ -8,6 +8,7 @@ import java.text.Normalizer
  */
 object Lexicon {
     private const val DEVANAGARI_DIGITS = "०१२३४५६७८९"
+    private val whitespace = Regex("""\s+""")
     private val AM_PM = Regex("""\b([ap])\.\s?m\b\.?""")
     private val PUNCTUATION = Regex("""[^\p{L}\p{M}\p{N}:+\s]""")
     private val LEADING_PHRASES = listOf("can you", "could you", "would you", "will you", "can u")
@@ -54,6 +55,9 @@ object Lexicon {
 
     /** Lower-case, no punctuation, Devanagari words and digits turned into Roman, single spaces. */
     fun normalize(raw: String): String {
+        if (!hasDevanagari(raw) && raw.any { it in 'А'..'я' } && raw.none { it in 'A'..'Z' || it in 'a'..'z' }) {
+            return whitespace.replace(PUNCTUATION.replace(raw.lowercase(), " ").trim(), " ")
+        }
         var t = devKey(raw.lowercase())
         t = buildString(t.length) {
             for (c in t) {
@@ -63,12 +67,14 @@ object Lexicon {
         }
         t = AM_PM.replace(t) { "${it.groupValues[1]}m" }
         t = PUNCTUATION.replace(t, " ")
-        return t.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") { WORDS[it] ?: it }
+        return t.split(whitespace).filter { it.isNotEmpty() }.joinToString(" ") { WORDS[it] ?: it }
     }
 
     /** [normalize] plus politeness words dropped from the start and end ("hey jarvis, can you open youtube please"). */
     fun clean(raw: String): String {
-        val words = normalize(raw).split(' ').filter { it.isNotEmpty() }.toMutableList()
+        val normalized = normalize(raw)
+        if (normalized.firstOrNull()?.let { it in 'а'..'я' } == true && normalized.none { it in 'a'..'z' }) return normalized
+        val words = normalized.split(' ').filter { it.isNotEmpty() }.toMutableList()
         var changed = true
         while (changed && words.isNotEmpty()) {
             changed = false

@@ -36,7 +36,7 @@ class OpenAiCompatibleSession(
     // One shared client (connection pool and threads); only the timeouts differ per session.
     private val http = (config.runtimeClient ?: SHARED_CLIENT).newBuilder()
         .followRedirects(false)
-        .connectTimeout(if (onPhone) 3 else 20, TimeUnit.SECONDS)
+        .connectTimeout(if (onPhone) 3 else 10, TimeUnit.SECONDS)
         .readTimeout(
             when {
                 onPhone && withTools -> 240L // a phone-control prompt is long and the phone's model is slow

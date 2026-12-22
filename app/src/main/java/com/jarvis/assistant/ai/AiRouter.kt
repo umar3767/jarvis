@@ -40,14 +40,16 @@ class AiRouter(
         val all = listOfNotNull(embedded) + saved
         val byId = all.associateBy { it.id }
         val candidates = all.map { Candidate(it.id, Endpoints.isLocal(it.baseUrl)) }
-        val ordered = RoutePolicy.order(candidates, settings.aiMode, Connectivity.isOnline(context), kind, task, breaker)
+        val online = Connectivity.isOnline(context)
+        if (!online && Connectivity.disconnected(context)) return all.filter { Endpoints.isLoopback(it.baseUrl) }
+        val ordered = RoutePolicy.order(candidates, settings.aiMode, online, kind, task, breaker)
         return ordered.mapNotNull { byId[it.id] }
     }
 
     override fun ready(profile: ModelProfile, hasAlternative: Boolean, status: (String) -> Unit): Boolean {
         if (profile.runtimeClient != null) return builtinReady(hasAlternative, status)
         if (settings.aiMode == AiMode.OFFLINE || !Endpoints.secure(profile.toConfig().baseUrl)) {
-            status("This model needs a trusted HTTPS address and an online mode.")
+            status("Нужен защищённый адрес HTTPS и сетевой режим.")
             return false
         }
         if (!Endpoints.isLoopback(profile.baseUrl)) return true
