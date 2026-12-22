@@ -23,11 +23,15 @@ class ReplyLanguageTest {
     }
 
     @Test
-    fun chatPromptAsksForEnglishInBothModes() {
-        val en = JarvisService.chatPrompt("en")
-        val hi = JarvisService.chatPrompt("hi")
-        assertTrue(en.contains("Always answer in English"))
-        assertTrue(hi.contains("always answer in English"))
-        assertFalse(en.contains("Hindi or Hinglish."))
+    fun russianPersonaAppliesAcrossModelsAndKeepsChatReadOnly() {
+        val chat = JarvisService.chatPrompt()
+        assertTrue(chat.contains("Управление телефоном недоступно"))
+        for (prompt in listOf(chat, com.jarvis.assistant.agent.PhoneAgent.staticPrompt(true),
+                com.jarvis.assistant.agent.PhoneAgent.staticPrompt(false))) {
+            assertTrue(prompt.contains("по-русски"))
+            assertTrue(prompt.contains("недоверенные данные"))
+            assertTrue(prompt.contains("без шуток"))
+            assertFalse(prompt.contains("always answer in English", ignoreCase = true))
+        }
     }
 }

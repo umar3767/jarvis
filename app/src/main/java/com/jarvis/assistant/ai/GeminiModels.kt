@@ -10,8 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Picks a Gemini model by itself, so adding a Gemini key is enough. The model "auto" (the default for new Gemini models)
- * is resolved from the models the key can use, and a fixed model that Google has retired (HTTP 404) is replaced the
- * same way. A model ID typed in by hand is used as it is while it works.
+ * is resolved from the models the key can use. A retired model must be replaced by the user.
  */
 object GeminiModels {
     const val AUTO = "auto"
@@ -97,13 +96,14 @@ object GeminiModels {
     // it instead of stopping.
 
     /** What a "429 Too Many Requests" said: whether the daily allowance is gone, and how long to wait if it said. */
-    data class Limit(val perDay: Boolean, val retryAfterMs: Long?)
+    data class Limit(val perDay: Boolean, val retryAfterMs: Long?, val freeTier: Boolean = false)
 
     fun parseLimit(body: String, retryAfterHeader: String?): Limit {
         val perDay = Regex("""per\s*day|PerDay""", RegexOption.IGNORE_CASE).containsMatchIn(body)
         val delay = Regex(""""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"""").find(body)?.groupValues?.get(1)?.toDoubleOrNull()
             ?: retryAfterHeader?.trim()?.toDoubleOrNull()
-        return Limit(perDay, delay?.let { (it * 1000).toLong() })
+        val freeTier = Regex(""""quotaId"\s*:\s*"GenerateRequestsPer(?:Day|Minute)PerProjectPerModel-FreeTier"""").containsMatchIn(body)
+        return Limit(perDay, delay?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).toLong() }, freeTier)
     }
 
     private val limited = ConcurrentHashMap<String, Long>()

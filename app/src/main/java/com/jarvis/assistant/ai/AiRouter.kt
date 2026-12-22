@@ -36,7 +36,7 @@ class AiRouter(
     override fun plan(task: String, kind: TaskKind): List<ModelProfile> {
         val embedded = builtin()
         if (settings.aiMode == AiMode.OFFLINE) return listOfNotNull(embedded)
-        val saved = settings.modelsInOrder().filter { it.id != RuntimeConfig.BUILTIN_PROFILE_ID }.let { if (settings.fallbackEnabled) it else it.take(1) }
+        val saved = settings.requestModels().filter { it.id != RuntimeConfig.BUILTIN_PROFILE_ID }
         val all = listOfNotNull(embedded) + saved
         val byId = all.associateBy { it.id }
         val candidates = all.map { Candidate(it.id, Endpoints.isLocal(it.baseUrl)) }

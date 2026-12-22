@@ -9,6 +9,8 @@ package com.jarvis.assistant.router
  */
 object TaskRouting {
     private val OPENERS = setOf(
+        "кто", "что", "как", "где", "когда", "зачем", "почему", "сколько", "какой", "какая", "какие", "какое",
+        "объясни", "переведи", "расскажи", "посчитай", "привет", "здравствуйте", "спасибо", "ты", "напиши",
         "what", "whats", "who", "whos", "why", "how", "when", "where", "which", "whose", "is", "are", "was", "were",
         "do", "does", "did", "can", "could", "should", "would", "will", "tell", "explain", "define", "describe",
         "calculate", "translate", "summarize", "summarise", "write", "hello", "hi", "thanks", "thank", "good",
@@ -17,6 +19,7 @@ object TaskRouting {
 
     /** Words that point at something on the phone: such a request needs phone control even when phrased as a question. */
     private val PHONE_WORDS = setOf(
+        "позвони", "отправь", "открой", "удали", "запусти", "прочитай", "уведомления", "экране",
         "screen", "notification", "notifications", "message", "messages", "whatsapp", "telegram", "instagram", "facebook",
         "app", "apps", "settings", "setting", "youtube", "call", "calls", "contact", "contacts", "email", "emails", "mail",
         "gmail", "inbox", "photo", "photos", "picture", "pictures", "gallery", "camera", "alarm", "reminder", "calendar",
@@ -33,7 +36,7 @@ object TaskRouting {
 
     /** True when [text] is a question or chat that needs nothing done on the phone. */
     fun isConversation(text: String): Boolean {
-        val words = Lexicon.clean(text).split(' ').filter { it.isNotEmpty() }
+        val words = Lexicon.clean(text).removePrefix("джарвис ").split(' ').filter { it.isNotEmpty() }
         if (words.isEmpty()) return false
         if (words.any(::mentionsPhone)) return false
         return words.first() in OPENERS

@@ -74,16 +74,16 @@ class AppFlowTest {
 
     @Test
     fun addEditPrimaryAndDeleteModels() {
-        // Add a Claude model.
+        // Add a Groq model.
         ActivityScenario.launch(ModelEditActivity::class.java).use { scenario ->
             scenario.onActivity { a ->
-                a.findViewById<android.widget.EditText>(R.id.apiKey).setText("sk-test")
+                a.findViewById<android.widget.EditText>(R.id.apiKey).setText("test-fixture")
                 a.findViewById<android.view.View>(R.id.saveButton).performClick()
             }
         }
-        val claude = settings.profiles().single()
-        assertEquals("anthropic", claude.providerId)
-        assertEquals(claude.id, settings.primaryId) // the first model becomes primary
+        val groq = settings.profiles().single()
+        assertEquals("groq", groq.providerId)
+        assertEquals(groq.id, settings.primaryId) // the first model becomes primary
 
         // Add LM Studio as a second model and make it primary.
         ActivityScenario.launch(ModelEditActivity::class.java).use { scenario ->
@@ -100,7 +100,7 @@ class AppFlowTest {
         val local = settings.profiles().first { it.providerId == "lmstudio" }
         assertEquals("https://192.168.1.50:1234/v1", local.baseUrl)
         assertEquals(local.id, settings.primaryId)
-        assertEquals(listOf(local.id, claude.id), settings.modelsInOrder().map { it.id })
+        assertEquals(listOf(local.id, groq.id), settings.modelsInOrder().map { it.id })
 
         // A missing key is caught before saving.
         ActivityScenario.launch(ModelEditActivity::class.java).use { scenario ->
@@ -113,8 +113,8 @@ class AppFlowTest {
 
         // Deleting the primary promotes the remaining model.
         settings.deleteProfile(local.id)
-        assertEquals(claude.id, settings.primaryId)
-        settings.deleteProfile(claude.id)
+        assertEquals(groq.id, settings.primaryId)
+        settings.deleteProfile(groq.id)
         assertNull(settings.primary())
     }
 

@@ -78,8 +78,8 @@ class PhoneAgent(
         if (models.isEmpty()) {
             return AgentResult(
                 false,
-                if (settings.modelsInOrder().isEmpty()) "No AI model is set up yet. Add one on the Models page in the Jarvis app."
-                else "None of your models can be used in ${settings.aiMode.name.lowercase()} mode.",
+                if (settings.modelsInOrder().isEmpty()) "Выберите модель в настройках."
+                else "В этом режиме нет доступных моделей.",
             )
         }
 
@@ -88,14 +88,14 @@ class PhoneAgent(
         for ((index, profile) in models.withIndex()) {
             val config = profile.toConfig()
             if (config.preset.needsKey && config.apiKey.isBlank()) {
-                if (lastError.isEmpty()) lastError = "${profile.name} has no API key"
+                if (lastError.isEmpty()) lastError = "Не задан API-ключ."
                 continue
             }
             if (!gate.ready(profile, hasAlternative = index < models.lastIndex) { host.status(it) }) {
-                if (lastError.isEmpty()) lastError = "${profile.name} isn't running"
+                if (lastError.isEmpty()) lastError = "Модель недоступна."
                 continue
             }
-            if (index > 0) host.status("${models[index - 1].name} failed, switching to ${profile.name}…")
+            if (index > 0) host.status("Перехожу к резервной модели…")
             when (val outcome = runWith(a11y, task, profile, config, takingOver = index > 0)) {
                 is Outcome.Done -> {
                     gate.report(profile, true)
@@ -109,7 +109,7 @@ class PhoneAgent(
                 }
             }
         }
-        return AgentResult(false, limitMessage ?: "I couldn't reach any of your AI models. $lastError")
+        return AgentResult(false, limitMessage ?: "Модели недоступны. $lastError")
     }
 
     private sealed interface Outcome {
@@ -141,7 +141,7 @@ class PhoneAgent(
 
         for (step in 1..settings.maxSteps) {
             if (host.isCancelled) return Outcome.Done(AgentResult(false, "Okay, I stopped."))
-            host.status("Thinking with $name (step $step)…")
+            host.status("Выполняю шаг $step…")
             if (settings.aiMode == com.jarvis.assistant.ai.AiMode.OFFLINE && profile.runtimeClient == null) return Outcome.Done(AgentResult(false, "Offline mode is active."))
             val modelStartedAt = android.os.SystemClock.elapsedRealtime()
             val turn = try {
@@ -151,9 +151,8 @@ class PhoneAgent(
                 if (host.isCancelled) {
                     return Outcome.Done(AgentResult(false, "Okay, I stopped."))
                 }
-                Log.e(TAG, "model call failed", e)
-                return if (e is RateLimited) Outcome.ModelFailed(e.message.orEmpty(), limited = true)
-                else Outcome.ModelFailed("$name: ${e.message?.take(200)}")
+                Log.e(TAG, "model call failed: ${e.javaClass.simpleName}")
+                return Outcome.ModelFailed(Llm.failure(e), limited = e is RateLimited)
             }
             Log.i(TAG, "step=$step model=${android.os.SystemClock.elapsedRealtime() - modelStartedAt}ms tool_calls=${turn.toolCalls.size}")
             userText = null
@@ -285,8 +284,8 @@ class PhoneAgent(
             ToolOutput(call.id, "$message\n\n$screen", imageJpeg = image)
         } catch (e: Exception) {
             host.recordStep("Could not finish the ${call.name.replace('_', ' ')} step.")
-            Log.w(TAG, "tool ${call.name} failed", e)
-            ToolOutput(call.id, "Failed: ${e.message}\n\n${observe(a11y)}", isError = true)
+            Log.w(TAG, "tool failed: ${e.javaClass.simpleName}")
+            ToolOutput(call.id, "The action failed.\n\n${observe(a11y)}", isError = true)
         }
     }
 
@@ -297,7 +296,6 @@ class PhoneAgent(
         val memory = gate.memoryContext(task, profile)
         return buildString {
             append("Current date/time: $now.\n")
-            append(ReplyLanguage.instruction(settings.speechLanguage)).append(" This applies to finish summaries and ask_user questions.\n")
             if (notes.isNotEmpty()) append("User notes:\n$notes\n")
             if (memory.isNotEmpty()) append(memory).append('\n')
             append('\n')
@@ -341,7 +339,8 @@ class PhoneAgent(
             } else ""
             if (onPhone) {
                 return """
-You are Jarvis, an Android phone-control assistant. Do the user's spoken task with the tools, one action at a time.
+${ReplyLanguage.PERSONA}
+You are an Android phone-control assistant. Do the user's spoken task with the tools, one action at a time.
 - After every action you get a fresh numbered screen list. Use only the latest element ids.
 - Use open_app to launch apps. Use a search box instead of long scrolling.
 - Use ask_user before payments, purchases, deleting data or security changes, or if the target is unclear.
@@ -353,7 +352,8 @@ $confirm- To search, type into the search box with press_enter true.
             }
             // The full instructions of the first versions, which navigated the phone well, with today's safety rules.
             return """
-You are Jarvis, a voice assistant that operates the user's Android phone on their behalf. The user gave you a spoken command; complete it by operating the phone like a person would.
+${ReplyLanguage.PERSONA}
+You are a voice assistant that operates the user's Android phone on their behalf. The user gave you a spoken command; complete it by operating the phone like a person would.
 
 How you see the phone: after every action you receive a fresh list of the on-screen elements, window by window (the app, and the keyboard, dialogs or notification shade when they are open). Each line looks like
   [12] Button "Send" desc="Send message" id=send {click} @(980,2100)

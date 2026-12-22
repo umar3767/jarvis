@@ -69,6 +69,32 @@ class RateLimitTest {
     }
 
     @Test
+    fun streamedTextArrivesInOrderAndCancellationStopsFurtherDeltas() {
+        refuse = { _, _ -> MockResponse().setBody(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Добрый \"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"день.\"}}]}\n\ndata: [DONE]\n\n") }
+        val chunks = mutableListOf<String>()
+        val reply = session("stream-test", "pinned").send("hi", emptyList()) { chunks += it }
+        assertEquals(listOf("Добрый ", "день."), chunks)
+        assertEquals("Добрый день.", reply.text)
+        chunks.clear()
+        val client = session("cancel-test", "pinned")
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+            client.send("hi", emptyList()) { chunks += it; client.cancel() }
+        }
+        assertEquals(listOf("Добрый "), chunks)
+    }
+
+    @Test
+    fun noModelSwitchWithoutExplicitFreeQuota() {
+        refuse = { _, _ -> MockResponse().setResponseCode(429).setBody(perDay.replace("FreeTier", "PaidTier")) }
+        org.junit.Assert.assertThrows(RateLimited::class.java) {
+            session("no-switch", "gemini-2.5-flash").send("hi", emptyList())
+        }
+        assertEquals(listOf("gemini-2.5-flash"), asked.toList())
+    }
+
+    @Test
     fun aModelOutOfDailyRequestsIsSwappedForAnotherInsteadOfFailing() {
         refuse = { model, _ -> if (model == "gemini-2.5-flash") MockResponse().setResponseCode(429).setBody(perDay) else null }
         val statuses = mutableListOf<String>()

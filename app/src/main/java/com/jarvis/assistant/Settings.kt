@@ -22,14 +22,14 @@ data class ProviderPreset(
 )
 
 val PROVIDERS = listOf(
+    ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", true),
     ProviderPreset("anthropic", "Claude (Anthropic)", ApiKind.ANTHROPIC, "https://api.anthropic.com", "claude-opus-5-5", true),
     ProviderPreset("openai", "OpenAI", ApiKind.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "gpt-5", true),
     ProviderPreset("lmstudio", "LM Studio (local)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:1234/v1", "local-model", false),
     ProviderPreset("ollama", "Ollama (local)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:11434/v1", "qwen2.5:14b", false),
-    ProviderPreset("openrouter", "OpenRouter", ApiKind.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1", "anthropic/claude-opus-5-5", true),
+    ProviderPreset("openrouter", "OpenRouter", ApiKind.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1", "openrouter/free", true),
     // "auto": Jarvis picks the newest supported Gemini model for the key (see GeminiModels); a model ID can still be typed.
     ProviderPreset("gemini", "Google Gemini", ApiKind.OPENAI_COMPATIBLE, "https://generativelanguage.googleapis.com/v1beta/openai", "auto", true),
-    ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", true),
     ProviderPreset("custom", "Custom (OpenAI-compatible)", ApiKind.OPENAI_COMPATIBLE, "https://localhost:8080/v1", "", false),
 )
 
@@ -44,6 +44,7 @@ data class ModelProfile(
     val effort: String = "medium",
     internal val runtimeClient: OkHttpClient? = null,
 ) {
+    override fun toString() = "ModelProfile(provider=$providerId)"
     val preset get() = PROVIDERS.firstOrNull { it.id == providerId } ?: PROVIDERS.last()
     fun toConfig(): ProviderConfig {
         val fixed = preset.needsKey
@@ -84,7 +85,9 @@ data class ProviderConfig(
     /** Claude only: "low" | "medium" | "high" | "xhigh" | "max" | "" (omit). */
     val effort: String,
     internal val runtimeClient: OkHttpClient? = null,
-)
+) {
+    override fun toString() = "ProviderConfig(provider=${preset.id})"
+}
 
 class Settings(context: Context) {
     private val app = context.applicationContext as JarvisApp
@@ -155,7 +158,7 @@ class Settings(context: Context) {
 
     /** Try the next saved model if the primary one fails mid-task. */
     var fallbackEnabled: Boolean
-        get() = prefs.getBoolean("fallback", true)
+        get() = prefs.getBoolean("fallback", false)
         set(v) = prefs.edit().putBoolean("fallback", v).apply()
 
     private fun ModelProfile.scope() = JSONArray(listOf("model", id, providerId, Endpoints.credentialOrigin(baseUrl))).toString()
@@ -189,8 +192,19 @@ class Settings(context: Context) {
     }
 
     fun modelsInOrder(): List<ModelProfile> {
+        val all = profiles()
         val id = prefs.getString("primary", null)
-        return profiles().sortedByDescending { it.id == id }
+        return all.sortedByDescending { it.id == id }
+    }
+
+    /** Only a user's chosen primary may incur cloud charges. */
+    fun requestModels(): List<ModelProfile> {
+        val all = modelsInOrder()
+        if (!fallbackEnabled) return all.take(1)
+        return all.filterIndexed { index, p ->
+            index == 0 || ((p.providerId == "lmstudio" || p.providerId == "ollama") &&
+                Endpoints.secure(p.baseUrl) && Endpoints.isLocal(p.baseUrl))
+        }
     }
 
     fun saveProfile(profile: ModelProfile): Boolean = synchronized(prefs) {
@@ -402,7 +416,9 @@ class Settings(context: Context) {
     }
 }
 
-data class CloudVoiceConfig(val id: String, val apiKey: String, val model: String, val voice: String, val baseUrl: String)
+data class CloudVoiceConfig(val id: String, val apiKey: String, val model: String, val voice: String, val baseUrl: String) {
+    override fun toString() = "CloudVoiceConfig(provider=$id)"
+}
 
 data class CloudVoicePreset(
     val id: String,

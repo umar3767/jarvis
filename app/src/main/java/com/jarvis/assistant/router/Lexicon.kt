@@ -15,7 +15,8 @@ object Lexicon {
     private val TRAILING = setOf("please", "plz", "pls", "na", "yaar", "jaldi", "now", "abhi")
 
     /** Devanagari spellings are matched without nukta, so keys and input go through [devKey]. */
-    private fun devKey(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace("\u093C", "")
+    private fun devKey(s: String) = Normalizer.normalize(
+        Normalizer.normalize(s, Normalizer.Form.NFD).replace("\u093C", ""), Normalizer.Form.NFC)
 
     private val WORDS: Map<String, String> = mapOf(
         // verbs and helpers

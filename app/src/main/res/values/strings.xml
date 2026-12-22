@@ -129,7 +129,7 @@
     <string name="no_models">No models yet</string>
     <string name="no_models_hint">Add Claude, OpenAI, or a model running on your own computer with LM Studio or Ollama.</string>
     <string name="add_model">Add model</string>
-    <string name="use_backup_models">Use backup models</string>
+    <string name="use_backup_models">Использовать резервные локальные модели</string>
     <string name="backup_models_hint">If the primary model can\'t be reached (offline, out of credit, server down), Jarvis carries on with your other models, top to bottom.</string>
     <string name="primary">Primary</string>
     <string name="make_primary">Make primary</string>
@@ -149,13 +149,13 @@
     <string name="effort_xhigh">X-High</string>
     <string name="effort_max">Max</string>
     <string name="test_heading">Test</string>
-    <string name="test_connection">Test connection</string>
+    <string name="test_connection">Проверить подключение</string>
     <string name="make_primary_model">Make this my primary model</string>
     <string name="edit_model">Edit model</string>
     <string name="paste_api_key">Paste your API key</string>
     <string name="enter_model_id">Enter the model ID</string>
     <string name="testing">Testing…</string>
-    <string name="test_ok">✓ Connected. %1$s replied: “%2$s”</string>
+    <string name="test_ok">Подключение к %1$s проверено.</string>
     <string name="delete_model_title">Delete %1$s?</string>
     <string name="delete_model_message">Jarvis will stop using this model.</string>
     <string name="help_anthropic">Get an API key at console.anthropic.com → API Keys. Low effort makes phone tasks noticeably faster.</string>
@@ -164,7 +164,7 @@
     <string name="help_ollama">On your computer, start Ollama with OLLAMA_HOST=0.0.0.0 so the phone can reach it, then enter your computer\'s IP address below. Use a model that supports tool calling.</string>
     <string name="help_openrouter">Get an API key at openrouter.ai/keys. Use any model ID listed on the site.</string>
     <string name="help_gemini">Get an API key at aistudio.google.com → Get API key. Leave the model as auto and Jarvis picks the newest supported Gemini model for your key, or type a model ID to choose one yourself.</string>
-    <string name="help_groq">Get an API key at console.groq.com/keys.</string>
+    <string name="help_groq">Создайте личный ключ на console.groq.com/keys. Доступен бесплатный тариф.</string>
     <string name="help_custom">Any server with an OpenAI-compatible /chat/completions endpoint and tool calling.</string>
     <string name="skip_for_now">Пропустить</string>
     <string name="skip_activation">Открыть без активации</string>

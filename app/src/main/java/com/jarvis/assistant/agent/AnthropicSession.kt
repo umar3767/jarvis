@@ -99,12 +99,6 @@ internal class AnthropicSession(
                 if (config.effort.isNotBlank()) {
                     outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.of(config.effort)).build())
                 }
-                if (config.model in SERVER_FALLBACK_MODELS) {
-                    // If a safety classifier declines the request, let the API retry it on a
-                    // suitable model instead of stopping the task.
-                    putAdditionalHeader("anthropic-beta", "server-side-fallback-2026-07-01")
-                    putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))
-                }
             }
             .build()
 
@@ -137,9 +131,4 @@ internal class AnthropicSession(
                 .build()
         )
         .build()
-
-    companion object {
-        /** Models that accept the server-side `fallbacks: "default"` parameter. */
-        private val SERVER_FALLBACK_MODELS = setOf("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
-    }
 }

@@ -133,6 +133,7 @@ sealed interface TaskControl {
 
     companion object {
         private val OPT = RegexOption.IGNORE_CASE
+        private val STOP_RU = Regex("""^(?:джарвис[, ]+)?(?:стоп|отмена|остановись|отмени(?: задачу| запрос)?)[.!]*$""", OPT)
         private val CANCEL = Regex("""^\W*(?:please\s+)?(?:cancel|stop|abort|drop|forget|never\s?mind|rehne\s+do|rehne\s+de|chhodo|chodo)(?:\s+(?:that|it|this))?(?:\s+(?:task|request|command|action))?(?:\s+karo)?\W*$""", OPT)
         private val CANCEL_THEN = Regex("""^\W*(?:please\s+)?(?:cancel|stop|abort|drop|never\s?mind|rehne\s+do|rehne\s+de|chhodo|chodo)(?:\s+(?:that|it|this))?(?:\s+(?:task|request|command|action))?[\s,.;:-]+(?:and\s+|then\s+|aur\s+)?(.+?)\W*$""", OPT)
         private val BACKGROUND = Regex("""^\W*(?:please\s+)?(?:(?:put|run|do|keep|move|send|leave)(?:\s+(?:that|it|this))?(?:\s+task)?\s+(?:in|to|into|on)\s+(?:the\s+)?background|background\s+(?:it|that|this)|(?:isko|usko|ise|use)?\s*background\s+(?:me|mein)\s+(?:daal\s+do|chalao|chalne\s+do|rakho))(?:[\s,.;:-]+(?:and\s+|then\s+|aur\s+)?(.+?))?\W*$""", OPT)
@@ -143,7 +144,7 @@ sealed interface TaskControl {
             if (text.isEmpty()) return null
             BACKGROUND.matchEntire(text)?.let { return Background(it.groupValues[1].trim().ifEmpty { null }) }
             if (STATUS.matches(text)) return Status
-            if (CANCEL.matches(text)) return Cancel(null)
+            if (STOP_RU.matches(text) || CANCEL.matches(text)) return Cancel(null)
             CANCEL_THEN.matchEntire(text)?.let { m ->
                 val rest = m.groupValues[1].trim()
                 if (rest.isNotEmpty()) return Cancel(rest)

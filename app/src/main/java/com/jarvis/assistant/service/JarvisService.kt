@@ -511,8 +511,8 @@ class JarvisService : Service() {
         if (models.isEmpty()) {
             return AgentResult(
                 false,
-                if (settings.modelsInOrder().isEmpty()) "No AI model is set up yet."
-                else "None of your models can be used in ${settings.aiMode.name.lowercase()} mode.",
+                if (settings.modelsInOrder().isEmpty()) "Выберите модель в настройках."
+                else "В этом режиме нет доступных моделей.",
             )
         }
 
@@ -527,7 +527,7 @@ class JarvisService : Service() {
 
             val config = profile.toConfig()
             if (config.preset.needsKey && config.apiKey.isBlank()) {
-                note("${profile.name} has no API key")
+                note("Не задан API-ключ.")
                 continue
             }
 
@@ -542,7 +542,7 @@ class JarvisService : Service() {
 
             try {
                 main.post {
-                    if (!isStale(id) && !destroyed) update("Thinking with ${profile.name}…")
+                    if (!isStale(id) && !destroyed) update("Обдумываю ответ…")
                 }
 
                 // Notes the user asked Jarvis to keep go in the message, not the system prompt, so the system prompt stays cacheable.
@@ -550,7 +550,7 @@ class JarvisService : Service() {
                 val memory = aiRouter.memoryContext(task, profile)
                 val message = if (memory.isEmpty()) task else "$memory\n\n$task"
 
-                val session = Llm.newSession(config, chatPrompt(settings.speechLanguage), emptyList())
+                val session = Llm.newSession(config, chatPrompt(), emptyList())
                 session.onStatus { text -> main.post { if (!isStale(id) && !destroyed) update(text) } }
 
                 session.seedHistory(earlier)
@@ -568,12 +568,19 @@ class JarvisService : Service() {
                 history.step(id, "Requested an answer from ${profile.name}.")
                 val turn = try {
                     if (locked || isStale(id) || (settings.aiMode == AiMode.OFFLINE && profile.runtimeClient == null)) return AgentResult(false, "Task stopped.")
-                    session.send(message, emptyList()) { delta -> streamer?.onDelta(delta) }
+                    session.send(message, emptyList()) { delta ->
+                        if (locked || isStale(id) || (settings.aiMode == AiMode.OFFLINE && profile.runtimeClient == null)) {
+                            session.cancel()
+                            throw java.util.concurrent.CancellationException()
+                        }
+                        streamer?.onDelta(delta)
+                    }
                 } finally {
                     if (activeSession === session) activeSession = null
                 }
                 if (turn.toolCalls.isNotEmpty()) {
-                    note("${profile.name} unexpectedly returned a tool call")
+                    dropStreamer()
+                    note("Модель запросила недоступное действие.")
                     continue
                 }
 
@@ -586,22 +593,26 @@ class JarvisService : Service() {
                 }
                 dropStreamer()
 
-                note(turn.stopNote ?: "${profile.name} returned an empty reply")
+                note("Модель не вернула ответ.")
             } catch (e: Throwable) {
                 history.step(id, "The model request failed.")
+                if (e is java.util.concurrent.CancellationException) {
+                    dropStreamer()
+                    return AgentResult(false, "Запрос остановлен.")
+                }
                 if (isStale(id)) {
                     return AgentResult(false, "Okay, I stopped.")
                 }
                 dropStreamer()
                 aiRouter.report(profile, false)
-                Log.e(TAG, "chat failed with ${profile.name}", e)
-                if (e is RateLimited) limitMessage = e.message
-                note(e.message ?: "Connection failed")
+                Log.e(TAG, "chat failed: ${e.javaClass.simpleName}")
+                if (e is RateLimited) limitMessage = Llm.failure(e)
+                note(Llm.failure(e))
             }
         }
 
         return AgentResult(
-            false, limitMessage ?: "I couldn't reach any of your AI models. $lastError"
+            false, limitMessage ?: "Модели недоступны. $lastError"
         )
     }
 
@@ -619,7 +630,7 @@ class JarvisService : Service() {
             Thread({
                 try {
                     if (runtime.ensureRunning(20_000)) {
-                        LocalWarmup.warmAsync(runtime, RuntimeConfig.MODEL_NAME, chatPrompt(settings.speechLanguage))
+                        LocalWarmup.warmAsync(runtime, RuntimeConfig.MODEL_NAME, chatPrompt())
                     }
                 } finally {
                     prestarting = false
@@ -953,8 +964,8 @@ class JarvisService : Service() {
                     if (waitForUnlock(id)) runChatTask(task, earlier, id) else AgentResult(false, UNLOCK_PROMPT)
                 }
             } catch (e: Throwable) {
-                Log.e(TAG, "task failed", e)
-                AgentResult(false, "Something went wrong: ${e.message}")
+                Log.e(TAG, "task failed: ${e.javaClass.simpleName}")
+                AgentResult(false, Llm.failure(e))
             }
             trace.mark("model")
             main.post { deliver(task, id, result, keepInHistory = true, via = "model") }
@@ -1262,10 +1273,8 @@ class JarvisService : Service() {
         private const val TRIM_RUNNING_CRITICAL = 15 // ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
 
         /** The chat model's system prompt. It changes only with the language setting, so it stays cacheable. */
-        fun chatPrompt(speechLanguage: String) = "You are Jarvis, a helpful Android phone assistant. " +
-            "Reply naturally and concisely. ${ReplyLanguage.instruction(speechLanguage)} " +
-            "You are in conversation mode and cannot operate the phone in this mode. " +
-            "Never claim you performed a phone action."
+        fun chatPrompt() = ReplyLanguage.PERSONA +
+            " В этом режиме вы только ведёте диалог. Управление телефоном недоступно. Не утверждайте, что выполнили действие."
 
         enum class Phase { OFF, IDLE, LISTENING, WORKING }
 

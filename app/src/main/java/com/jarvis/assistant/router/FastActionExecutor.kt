@@ -502,12 +502,13 @@ class FastActionExecutor(
     // ---- Things Jarvis can answer itself ----
 
     private fun ask(kind: QueryKind): Result = when (kind) {
-        QueryKind.TIME -> Result(true, true, "It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}.")
-        QueryKind.DATE -> Result(true, true, "Today is ${SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date())}.")
+        QueryKind.TIME -> Result(true, true, "Сейчас ${SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())}.")
+        QueryKind.DATE -> Result(true, true, "Сегодня ${SimpleDateFormat("EEEE, d MMMM", Locale.forLanguageTag("ru")).format(Date())}.")
         QueryKind.BATTERY -> {
             val bm = app.getSystemService(BatteryManager::class.java)
             val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            Result(true, true, "Battery is at $level percent${if (bm.isCharging) " and charging" else ""}.")
+            if (level !in 0..100) Result(true, false, "Не удалось определить заряд.")
+            else Result(true, true, "Заряд $level %.${if (bm.isCharging) " Идёт зарядка." else ""}")
         }
     }
 

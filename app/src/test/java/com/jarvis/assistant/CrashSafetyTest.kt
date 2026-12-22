@@ -100,7 +100,9 @@ class CrashSafetyTest {
         }
         val report = CrashReporter.pending(ctx)
         assertNotNull(report)
-        assertTrue(report!!.contains("IllegalStateException: boom"))
+        assertTrue(report!!.contains("IllegalStateException"))
+        assertTrue(report.contains("CrashSafetyTest"))
+        assertFalse(report.contains("boom"))
         CrashReporter.dismiss(ctx)
         assertNull(CrashReporter.pending(ctx))
     }

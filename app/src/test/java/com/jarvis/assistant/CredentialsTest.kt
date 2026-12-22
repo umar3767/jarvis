@@ -44,6 +44,21 @@ class CredentialsTest {
         assertEquals("", settings.cloudVoice("custom").apiKey)
     }
 
+    @Test fun cloudFallbackNeverUsesAnotherSavedCloudKey() {
+        assertTrue(settings.saveProfile(profile))
+        assertTrue(settings.saveProfile(profile.copy(id = "paid", providerId = "anthropic",
+            baseUrl = "https://api.anthropic.com")))
+        assertTrue(settings.saveProfile(profile.copy(id = "local", providerId = "ollama",
+            baseUrl = "https://192.168.1.2/v1", apiKey = "")))
+        assertEquals(listOf(profile.id), settings.requestModels().map { it.id })
+        settings.fallbackEnabled = true
+        assertEquals(listOf(profile.id, "local"), settings.requestModels().map { it.id })
+        settings.primaryId = "local"
+        assertEquals(listOf("local"), settings.requestModels().map { it.id })
+        assertFalse(profile.toString().contains(profile.apiKey))
+        assertFalse(profile.toConfig().toString().contains(profile.apiKey))
+    }
+
     @Test fun unavailableKeystoreNeverWritesPlaintextOrOverwritesOtherKeys() {
         assertTrue(settings.saveProfile(profile))
         app.unavailable = true

@@ -93,7 +93,8 @@ class ModelEditActivity : AppCompatActivity() {
         ui.apiKeyLayout.visibility = if (p.needsKey || p.id == "custom") View.VISIBLE else View.GONE
         ui.apiKeyLayout.hint = getString(if (p.needsKey) R.string.api_key else R.string.api_key_optional)
         ui.effortSection.visibility = if (p.kind == ApiKind.ANTHROPIC) View.VISIBLE else View.GONE
-        ui.providerHint.text = HINTS[p.id]?.let(::getString).orEmpty()
+        ui.providerHint.text = HINTS[p.id]?.let(::getString).orEmpty() +
+            if (p.needsKey || p.id == "custom") "\nПроверка отправит пробный запрос. При работе провайдер получит запросы и нужный контекст, включая разрешённые данные экрана. Учитывайте лимиты своего тарифа." else ""
     }
 
     private fun current(): ModelProfile? {
@@ -109,6 +110,10 @@ class ModelEditActivity : AppCompatActivity() {
         // Gemini picks its own model when the field is left empty or says "auto".
         val model = ui.model.text.toString().trim().ifBlank { if (preset.id == "gemini") GeminiModels.AUTO else "" }
         if (preset.needsKey && key.isBlank()) { ui.apiKeyLayout.error = getString(R.string.paste_api_key); return null }
+        if (key.isNotEmpty() && !Llm.validKey(key)) {
+            ui.apiKeyLayout.error = "Ключ содержит недопустимые символы или слишком длинный."
+            return null
+        }
         if (model.isBlank()) { ui.model.error = getString(R.string.enter_model_id); return null }
         return ModelProfile(
             id = existing?.id ?: java.util.UUID.randomUUID().toString(),
@@ -140,10 +145,10 @@ class ModelEditActivity : AppCompatActivity() {
                 ui.testResult.visibility = View.VISIBLE
                 result.onSuccess {
                     ui.testResult.setTextColor(color(R.color.ok))
-                    ui.testResult.text = getString(R.string.test_ok, profile.name, it.take(60))
+                    ui.testResult.text = getString(R.string.test_ok, profile.name)
                 }.onFailure {
                     ui.testResult.setTextColor(color(R.color.danger))
-                    ui.testResult.text = "✗ ${it.message?.take(300) ?: it.javaClass.simpleName}"
+                    ui.testResult.text = Llm.failure(it)
                 }
             }
         }.start()

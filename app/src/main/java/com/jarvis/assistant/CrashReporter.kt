@@ -6,8 +6,6 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import java.io.File
-import java.io.PrintWriter
-import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,7 +19,8 @@ object CrashReporter {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
-                val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
+                // Exception messages may contain request headers, screen text or provider responses.
+                val trace = error.javaClass.name + "\n" + error.stackTrace.joinToString("\n") { "at $it" }
                 file(app).writeText(header(app) + "Thread: ${thread.name}\n\n$trace")
             }
             previous?.uncaughtException(thread, error)

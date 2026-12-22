@@ -195,21 +195,16 @@ class OpenAiCompatibleSession(
         return AssistantTurn(text.toString(), emptyList(), null)
     }
 
-    /**
-     * Sends the conversation and returns the response, still open. For Gemini, "auto" is resolved first, and a model that
-     * no longer exists (HTTP 404) is swapped for a supported one and the request is sent once more.
-     */
     private fun execute(stream: Boolean): okhttp3.Response {
         val gemini = GeminiModels.isGemini(config)
         if (gemini && GeminiModels.isAuto(model)) model = GeminiModels.resolve(http, config)
         // A model that hit its limit earlier (today's allowance, or this minute's) is skipped, not asked again.
         else if (gemini && GeminiModels.isLimited(config, model)) runCatching { GeminiModels.alternative(http, config, model) }.getOrNull()?.let { model = it }
-        var retried = false
         var switches = 0
         var waits = 0
         while (true) {
             val bodyText = buildBody(stream).toString()
-            Log.i("JarvisTiming", "request provider=${config.preset.label} model=$model stream=$stream local=$onPhone promptChars=${bodyText.length}")
+            Log.i("JarvisTiming", "request provider=${config.preset.label} stream=$stream local=$onPhone promptChars=${bodyText.length}")
             val request = Request.Builder()
                 .url(config.baseUrl.trimEnd('/') + "/chat/completions")
                 .apply { if (config.apiKey.isNotBlank()) header("Authorization", "Bearer ${config.apiKey}") }
@@ -220,22 +215,10 @@ class OpenAiCompatibleSession(
             activeCall.set(call)
             if (cancelled.get()) call.cancel()
             val response = call.execute()
-            if (response.code == 404 && gemini && !retried) {
-                val retired = model
-                GeminiModels.forget(config)
-                val replacement = runCatching { GeminiModels.resolve(http, config) }.getOrNull()
-                if (replacement != null && replacement != retired) {
-                    response.close()
-                    Log.w("JarvisAPI", "Gemini model $retired is unavailable; using $replacement")
-                    model = replacement
-                    retried = true
-                    continue
-                }
-            }
             if (response.code == 429) {
                 val body = runCatching { response.peekBody(64 * 1024).string() }.getOrDefault("")
                 val limit = GeminiModels.parseLimit(body, response.header("Retry-After"))
-                if (gemini && switches < MAX_MODEL_SWITCHES) {
+                if (gemini && limit.freeTier && switches < MAX_MODEL_SWITCHES) {
                     // Each Gemini model has its own allowance: move to another one instead of stopping.
                     GeminiModels.markLimited(config, model, if (limit.perDay) GeminiModels.untilDailyReset() else limit.retryAfterMs ?: 60_000L)
                     val other = runCatching { GeminiModels.alternative(http, config, model) }.getOrNull()

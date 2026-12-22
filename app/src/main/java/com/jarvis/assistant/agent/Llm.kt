@@ -55,15 +55,28 @@ interface ChatSession {
 }
 
 object Llm {
-    /** Sends a tiny request to check the address, key and model. Returns the reply text; throws on failure. */
-    fun test(config: ProviderConfig): String {
+    fun validKey(value: String): Boolean = value.length in 1..4096 && value.all { it in '!'..'~' }
+
+    // Never surface SDK exceptions, HTTP bodies or a provider's arbitrary validation reply.
+    fun failure(error: Throwable): String = when {
+        error is RateLimited -> "Лимит запросов исчерпан. Повторите позже."
+        error.message?.startsWith("HTTP 401 ") == true -> "Проверьте API-ключ."
+        error.message?.startsWith("HTTP 403 ") == true -> "Провайдер отказал в доступе. Проверьте разрешения ключа."
+        error.message?.startsWith("HTTP 404 ") == true -> "Модель или адрес недоступны."
+        error is java.net.SocketTimeoutException -> "Время ожидания ответа истекло."
+        else -> "Не удалось получить ответ. Проверьте соединение и настройки модели."
+    }
+
+    /** Sends a tiny request to check the address, key and model. Never exposes provider output. */
+    fun test(config: ProviderConfig) {
         val ping = ToolSpec("ping", "Reply received.", obj("ok" to bool("Always true."), required = listOf("ok")))
         val turn = newSession(config, "You are being tested. Reply with the single word OK.", listOf(ping)).send("Say OK.", emptyList())
-        return turn.text.ifBlank { if (turn.toolCalls.isNotEmpty()) "OK (tool call)" else turn.stopNote ?: "OK" }
+        check(turn.text.isNotBlank() || turn.toolCalls.isNotEmpty())
     }
 
     fun newSession(config: ProviderConfig, system: String, tools: List<ToolSpec>): ChatSession {
         require(config.runtimeClient != null || Endpoints.secure(config.baseUrl)) { "Update this model to use HTTPS before connecting." }
+        require(if (config.preset.needsKey) validKey(config.apiKey) else config.apiKey.isEmpty() || validKey(config.apiKey))
         return when (config.preset.kind) {
             ApiKind.ANTHROPIC -> AnthropicSession(config, system, tools)
             ApiKind.OPENAI_COMPATIBLE -> OpenAiCompatibleSession(config, system, tools)
