@@ -23,7 +23,7 @@ import com.jarvis.assistant.runtime.EmbeddedRuntime
 /** The "Assistant" card on the Settings page: AI mode, voice language, safety and memory switches, on-phone model status. */
 object AssistantSection {
     /** Adds the card to [parent] and returns a function that refreshes it (called when the page is shown). */
-    fun attach(context: Context, settings: Settings, parent: ViewGroup): () -> Unit {
+    fun attach(context: Context, settings: Settings, parent: ViewGroup, onLanguageChanged: () -> Unit = {}): () -> Unit {
         val view = LayoutInflater.from(context).inflate(R.layout.view_assistant_section, parent, false)
         parent.addView(view)
 
@@ -42,14 +42,16 @@ object AssistantSection {
 
         val langChips = view.findViewById<ChipGroup>(R.id.speechLangChips)
         val langHint = view.findViewById<TextView>(R.id.speechLangHint)
+        langChips.addChoice("Русский", "ru")
         langChips.addChoice(context.getString(R.string.lang_en), "en")
         langChips.addChoice(context.getString(R.string.lang_hi), "hi")
         langChips.select(settings.speechLanguage)
-        langHint.setText(langText(settings.speechLanguage))
+        langHint.text = langText(context, settings.speechLanguage)
         langChips.setOnCheckedStateChangeListener { _, _ ->
             val lang = langChips.selectedTag ?: "en"
             settings.speechLanguage = lang
-            langHint.setText(langText(lang))
+            langHint.text = langText(context, lang)
+            onLanguageChanged()
         }
 
         view.findViewById<MaterialSwitch>(R.id.confirmSwitch).apply {
@@ -152,6 +154,7 @@ object AssistantSection {
         AiMode.OFFLINE -> R.string.mode_offline_hint
     }
 
-    private fun langText(lang: String) =
-        if (lang == "hi") R.string.lang_hi_hint else R.string.lang_en_hint
+    private fun langText(context: Context, lang: String) =
+        if (lang == "ru") "Загрузите русскую модель в разделе активации. Без неё используется распознавание Android, которое может передавать звук в сеть. В режиме офлайн передача отключена."
+        else context.getString(if (lang == "hi") R.string.lang_hi_hint else R.string.lang_en_hint)
 }

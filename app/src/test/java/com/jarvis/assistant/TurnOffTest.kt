@@ -2,6 +2,7 @@ package com.jarvis.assistant
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.service.JarvisService
@@ -44,6 +45,33 @@ class TurnOffTest {
     }
 
     @Test
+    fun missingPermissionAndDisabledWakeCannotOpenTheMic() {
+        app.clearStartedServices()
+        app.denyPermissions(Manifest.permission.RECORD_AUDIO)
+        assertFalse(JarvisService.start(ctx, JarvisService.ACTION_LISTEN))
+        assertNull(app.nextStartedService)
+        app.grantPermissions(Manifest.permission.RECORD_AUDIO)
+        Settings(ctx).apply { switchedOn = true; wakeWordEnabled = false }
+        JarvisService.startIfSwitchedOn(ctx)
+        assertNull(app.nextStartedService)
+    }
+
+    @Test
+    fun russianIsDefaultAndEnglishModelsCannotSatisfyRussianSetup() {
+        val settings = Settings(ctx)
+        val setup = com.jarvis.assistant.ui.Setup
+        assertTrue(settings.speechLanguage == "ru" && settings.wakePromptPhrase == "Джарвис")
+        assertTrue(settings.followUp && settings.interruptByTalking)
+        assertTrue(settings.voiceEngine == "dmitri")
+        val speech = com.jarvis.assistant.voice.SpeechModel
+        speech.dir(ctx).mkdirs()
+        speech.KEEP_FILES.forEach { java.io.File(speech.dir(ctx), it).writeText("fixture") }
+        assertFalse(setup.isDone(ctx, com.jarvis.assistant.ui.Setup.Item.SPEECH))
+        settings.speechLanguage = "en"
+        assertTrue(setup.isDone(ctx, com.jarvis.assistant.ui.Setup.Item.SPEECH))
+    }
+
+    @Test
     fun automaticStartsRespectTurnOff() {
         JarvisService.stop(ctx)
         app.clearStartedServices()
@@ -70,6 +98,28 @@ class TurnOffTest {
         Thread.sleep(300)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertFalse(readyCalled)
+    }
+
+    @Test
+    fun screenOffCancelsPendingListenAndDiscardsPrivateResult() {
+        Settings(ctx).apply { switchedOn = true; wakeWordEnabled = false; embeddedRuntimeEnabled = false }
+        val controller = Robolectric.buildService(JarvisService::class.java).create()
+        try {
+            controller.get().onStartCommand(Intent(JarvisService.ACTION_LISTEN), 0, 1)
+            ctx.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+            assertNull(JarvisService.lastResult)
+            assertFalse(JarvisService.phase == JarvisService.Companion.Phase.LISTENING)
+        } finally { controller.destroy() }
+        assertFalse(JarvisService.running)
+    }
+
+    @Test
+    fun microphoneDoesNotStartAtBootOnAndroid15() {
+        Settings(ctx).apply { switchedOn = true; startOnBoot = true }
+        app.clearStartedServices()
+        com.jarvis.assistant.service.BootReceiver().onReceive(ctx, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertNull(app.nextStartedService)
     }
 
     @Test

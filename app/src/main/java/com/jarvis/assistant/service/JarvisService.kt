@@ -91,6 +91,12 @@ class JarvisService : Service() {
     private lateinit var settings: Settings
     private lateinit var speaker: Speaker
     private lateinit var voice: VoiceInput
+    private var inputTicket = 0
+    private fun voiceInput() = VoiceInput(this, settings.speechLanguage == "ru") { onWakeWord() }.apply {
+        customWakePhrase = settings.customWakePhrase
+        wakeEnabled = settings.wakeWordEnabled
+        onMicProblem = { problem, _ -> this@JarvisService.onMicProblem(problem) }
+    }
     /** Fallback when the offline speech model isn't downloaded. */
     private lateinit var google: CommandListener
 
@@ -150,7 +156,10 @@ class JarvisService : Service() {
     private val locked get() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
     private val privacyPrefs by lazy { getSharedPreferences("jarvis", MODE_PRIVATE) }
     private val modeChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "ai_mode" && !destroyed) endPrivateWork()
+        if (destroyed) return@OnSharedPreferenceChangeListener
+        if (key == "ai_mode") endPrivateWork()
+        if (key == "wake_enabled") voice.wakeEnabled = settings.wakeWordEnabled
+        if (key == "speech_lang" || key == "wake_enabled" || key == "speech_installed") resumeListening()
         // The island switch (Settings or the notification) takes effect at once, also in the middle of a task.
         if (key == "island" && !destroyed) applyIslandSetting()
     }
@@ -168,6 +177,7 @@ class JarvisService : Service() {
     }
 
     private fun endPrivateWork(keepConversation: Boolean = false) {
+        inputTicket++
         board.running().forEach { board.cancel(it.id); history.finish(it.id, "Cancelled") }
         cancelForeground()
         dropStreamer()
@@ -196,9 +206,7 @@ class JarvisService : Service() {
         listOf("vosk-model", "kws.old").forEach { java.io.File(filesDir, it).takeIf { f -> f.exists() }?.deleteRecursively() }
         settings = Settings(this)
         speaker = Speaker(this)
-        voice = VoiceInput(this) { onWakeWord() }
-        voice.customWakePhrase = settings.customWakePhrase
-        voice.onMicProblem = { problem, _ -> onMicProblem(problem) }
+        voice = voiceInput()
         runCatching { setupRuntime() }.onFailure { Log.w(TAG, "runtime setup skipped", it) }
         google = CommandListener(this)
         privacyPrefs.registerOnSharedPreferenceChangeListener(modeChanged)
@@ -224,6 +232,7 @@ class JarvisService : Service() {
         if (startFailed) return START_NOT_STICKY
         when (intent?.action) {
             ACTION_STOP_TASK -> {
+                inputTicket++
                 cancelForeground()
                 voice.cancelCommand()
                 google.cancel()
@@ -244,10 +253,15 @@ class JarvisService : Service() {
             ACTION_WAKE_SETTINGS -> {
                 voice.customWakePhrase = settings.customWakePhrase
                 if (state == State.IDLE && voice.hasWakeWord && settings.wakeWordEnabled) {
-                    update("Say \"${settings.wakePromptPhrase}\"")
+                    update(if (voice.russian) "Скажите «Джарвис»" else "Say \"${settings.wakePromptPhrase}\"")
                 }
             }
-            ACTION_LISTEN -> if (state == State.IDLE) onWakeWord()
+            ACTION_LISTEN -> if (state != State.LISTENING_COMMAND) {
+                val ticket = ++inputTicket
+                voice.load {
+                    if (!destroyed && ticket == inputTicket && !locked) onWakeWord()
+                }
+            }
             ACTION_TOGGLE_ISLAND -> settings.showIsland = !settings.showIsland // applied by the preference listener
         }
         return START_STICKY
@@ -280,15 +294,20 @@ class JarvisService : Service() {
         when (s.phase) {
             EmbeddedRuntime.Phase.DOWNLOADING -> update("Downloading the on-device model… ${if (s.percent >= 0) "${s.percent}%" else s.detail}")
             EmbeddedRuntime.Phase.FAILED, EmbeddedRuntime.Phase.NO_MODEL -> if (s.detail.isNotBlank()) update(s.detail)
-            EmbeddedRuntime.Phase.STOPPED -> if (runtime.hasModel()) update("On-device model ready. Say \"${settings.wakePromptPhrase}\"")
+            EmbeddedRuntime.Phase.STOPPED -> if (runtime.hasModel() && voice.isListening && settings.wakeWordEnabled) update("Скажите «${settings.wakePromptPhrase}»")
             else -> Unit
         }
     }
 
     private fun onMicProblem(problem: String) {
+        if (problem == "permission") {
+            settings.switchedOn = false
+            stopSelf()
+            return
+        }
         if (destroyed || state != State.IDLE) return
         when (problem) {
-            "ok" -> update("Say \"${settings.wakePromptPhrase}\"")
+            "ok" -> update(if (voice.russian) "Скажите «Джарвис»" else "Say \"${settings.wakePromptPhrase}\"")
             "blocked" -> update("Android is blocking the microphone. Open Jarvis once, then try again.")
             else -> update("Microphone busy. Reconnecting…")
         }
@@ -345,12 +364,13 @@ class JarvisService : Service() {
     private fun say(text: String, interruptible: Boolean = false, public: Boolean = false, then: () -> Unit = {}) {
         if (locked && !public && text != UNLOCK_PROMPT) { main.post(then); return }
         val id = ++speechId
-        val bargeIn = interruptible && settings.interruptByTalking && voice.canTranscribe && voice.isListening
-        if (bargeIn) voice.listenWhileSpeaking(text) { stop -> onBargeIn(stop) } else voice.muted = true
+        val bargeIn = interruptible && settings.interruptByTalking && useOfflineAsr && !locked
+        if (bargeIn) voice.start()
+        if (bargeIn) voice.listenWhileSpeaking(text) { stop -> if (!destroyed && id == speechId) onBargeIn(stop) } else voice.muted = true
         afterSpeech = {
             voice.stopListeningWhileSpeaking()
             // After muted speech, let the speaker's echo die away before listening again.
-            main.postDelayed({ voice.muted = false; then() }, if (bargeIn) 0L else 150L)
+            main.postDelayed({ if (!destroyed && id == speechId) { voice.muted = false; then() } }, if (bargeIn) 0L else 150L)
         }
         island { it.speaking(text) { speaker.level() } }
         speaker.speak(text) { if (id == speechId) finishSpeech() }
@@ -382,7 +402,7 @@ class JarvisService : Service() {
     }
 
     private fun onWakeWord() {
-        if (destroyed) return
+        if (destroyed || !settings.switchedOn) return
         if (state != State.LISTENING_COMMAND) {
             trace.begin("wake")
             warmLocalModel()
@@ -428,41 +448,42 @@ class JarvisService : Service() {
      * "Yes?" if they pause; for a [followUp] it waits quietly for a few seconds and gives up silently.
      */
     private fun listen(promptIfQuiet: Boolean, followUp: Boolean = false, interrupted: Boolean = false) {
+        if (destroyed) return
+        val ticket = ++inputTicket
         state = State.LISTENING_COMMAND
-        update("Listening…")
+        update(if (voice.russian) "Слушаю…" else "Listening…")
         speaker.warmUp() // load the voice now, so the reply has no delay
         island { it.listening(if (useOfflineAsr) ({ voice.partialText }) else null, { voice.level }) }
         if (useOfflineAsr) {
             voice.start()
             // Keeps transcribing from the wake word on, so "Hey Jarvis, call mum" works in one breath.
-            voice.listenForCommand(if (followUp) FOLLOW_UP_MS else 7000) { text -> onHeard(text, followUp, interrupted) }
+            voice.listenForCommand(if (followUp) FOLLOW_UP_MS else 7000) { text -> if (ticket == inputTicket && !destroyed) onHeard(text, followUp, interrupted) }
             if (promptIfQuiet) main.postDelayed({
                 // Not muted: if the user starts talking over it, nothing is lost (a stray "yes" is stripped).
-                if (state == State.LISTENING_COMMAND && !voice.speechSinceWake && voice.partialText.isEmpty()) {
+                if (!destroyed && ticket == inputTicket && state == State.LISTENING_COMMAND && !voice.speechSinceWake && voice.partialText.isEmpty()) {
                     val prompt = wakePrompt()
                     island { it.speaking(prompt) { speaker.level() } }
                     speaker.speak(prompt) { island { if (it.isShowing) it.speakingDone() } }
                 }
             }, 700)
-        } else if (settings.aiMode == AiMode.OFFLINE || locked) {
+        } else if (locked || !google.available(settings.aiMode == AiMode.OFFLINE)) {
             state = State.IDLE
             resumeListening()
-            update("Unlock Jarvis and type your command, or install offline English recognition.")
+            update("Распознавание недоступно. Проверьте локальную модель и разрешения.")
         } else {
             voice.stop() // Google's recognizer needs the microphone
-            val heard: (String?) -> Unit = { text -> onHeard(text, followUp) }
+            val heard: (String?) -> Unit = { text -> if (!destroyed && ticket == inputTicket) onHeard(text, followUp) }
             val listenOnline = {
-                if (!locked && settings.aiMode != AiMode.OFFLINE) google.listen(googleLanguage(), heard) else heard(null)
+                if (!locked && ticket == inputTicket && !destroyed) google.listen(googleLanguage(), settings.aiMode == AiMode.OFFLINE, heard) else heard(null)
             }
             if (followUp) listenOnline() else say(wakePrompt(), then = listenOnline)
         }
     }
 
     /** What Jarvis says when woken and the user has not started speaking: the day's first greeting, otherwise "Yes?". */
-    private fun wakePrompt(): String = greeting.takeGreeting() ?: "Yes?"
+    private fun wakePrompt(): String = if (voice.russian) "Слушаю." else greeting.takeGreeting() ?: "Yes?"
 
-    /** Offline English recognition, unless the user chose Hindi/Hinglish (then Google's recognizer is used). */
-    private val useOfflineAsr get() = voice.canTranscribe && settings.speechLanguage == "en"
+    private val useOfflineAsr get() = voice.canTranscribe && settings.speechLanguage == (if (voice.russian) "ru" else "en")
 
     private fun googleLanguage(): String = ReplyLanguage.recognizerTag(settings.speechLanguage)
 
@@ -484,7 +505,7 @@ class JarvisService : Service() {
             text.isNullOrBlank() -> {
                 state = State.IDLE
                 update("Didn't catch that")
-                say("Sorry, I didn't catch that.", interruptible = true, public = true) { island { it.hide() }; resumeListening() }
+                say(if (voice.russian) "Не расслышал." else "Sorry, I didn't catch that.", interruptible = true, public = true) { island { it.hide() }; resumeListening() }
             }
             VoiceInput.isStopCommand(text) -> {
                 val said = cancelForeground()
@@ -839,7 +860,10 @@ class JarvisService : Service() {
         interruptedWork = false
         heldDelivery = null
         state = State.WORKING
+        inputTicket++
+        google.cancel()
         voice.cancelCommand()
+        if (!settings.wakeWordEnabled) voice.stop()
         // Do not restart wake-word detection during model processing.
         // This prevents accidental wake-word detections from cancelling a slow Qwen request.
         lastTask = task
@@ -980,7 +1004,7 @@ class JarvisService : Service() {
         cancelAck()
         val r = Runnable {
             pendingAck = null
-            if (!destroyed && !isStale(id) && state == State.WORKING) say(acks.next())
+            if (!destroyed && !isStale(id) && state == State.WORKING) say(if (voice.russian) "Секунду." else acks.next())
         }
         pendingAck = r
         main.postDelayed(r, ACK_DELAY_MS)
@@ -1023,7 +1047,7 @@ class JarvisService : Service() {
         streamerFor = null
         val streamed = streamer != null && streamer.spoken > 0
         // A streamed answer was already spoken piece by piece, so the greeting and notes are kept for the next reply.
-        val prefix = if (streamed) null else greeting.takePrefix()
+        val prefix = if (streamed || voice.russian) null else greeting.takePrefix()
         val note = if (streamed) null else pendingNote.also { pendingNote = null }
         val result = AgentResult(result0.success, listOfNotNull(prefix, note, result0.summary).joinToString(" "))
         lastResult = result.summary.takeUnless { locked }
@@ -1057,7 +1081,7 @@ class JarvisService : Service() {
             return
         }
         // Follow-ups without the wake word, with offline recognition or (online, unlocked) Google's.
-        val canListen = useOfflineAsr || (!locked && settings.aiMode != AiMode.OFFLINE && android.speech.SpeechRecognizer.isRecognitionAvailable(this))
+        val canListen = !locked && (useOfflineAsr || google.available(settings.aiMode == AiMode.OFFLINE))
         if (settings.followUp && canListen) listen(promptIfQuiet = false, followUp = true)
         else resumeListening()
     }
@@ -1077,15 +1101,24 @@ class JarvisService : Service() {
     /** Goes back to waiting for "Hey Jarvis" (loading any models downloaded since). */
     private fun resumeListening() {
         if (destroyed || !settings.switchedOn || state != State.IDLE) return
+        if (voice.russian != (settings.speechLanguage == "ru")) {
+            voice.release()
+            voice = voiceInput()
+        }
+        if (!settings.wakeWordEnabled) {
+            voice.stop()
+            update("Для вызова нажмите на микрофон.")
+            return
+        }
         voice.echoCancellation = settings.interruptByTalking
         voice.load { error ->
             if (destroyed || state != State.IDLE) return@load
             voice.wakeEnabled = settings.wakeWordEnabled
             when {
-                error != null -> update(error)
+                error != null -> { voice.stop(); update(error) }
                 !settings.wakeWordEnabled -> { voice.stop(); update("Ready. Tap the mic to talk.") }
-                !voice.hasWakeWord -> update("Ready. Download the wake word in Settings to use \"${settings.wakePromptPhrase}\".")
-                else -> { voice.start(); update("Say \"${settings.wakePromptPhrase}\"") }
+                !voice.hasWakeWord -> { voice.stop(); update("Загрузите модель активации в настройках.") }
+                else -> { voice.start(); update(if (voice.russian) "Скажите «Джарвис»" else "Say \"${settings.wakePromptPhrase}\"") }
             }
         }
     }
@@ -1176,8 +1209,11 @@ class JarvisService : Service() {
                     }
                     if (isCancelled) got(null)
                     else if (useOfflineAsr) voice.listenForCommand(10_000) { got(it) }
-                    else if (settings.aiMode == AiMode.OFFLINE) got(null)
-                    else { voice.stop(); google.listen(googleLanguage()) { got(it); if (voice.hasWakeWord) voice.start() } }
+                    else if (locked) got(null)
+                    else {
+                        voice.stop()
+                        google.listen(googleLanguage(), settings.aiMode == AiMode.OFFLINE) { got(it) }
+                    }
                 }
             }
             // Give up after a minute, or straight away if the task is stopped.
@@ -1299,10 +1335,13 @@ class JarvisService : Service() {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 return false
             }
-            Settings(context).switchedOn = true
             val intent = Intent(context, JarvisService::class.java).setAction(action).putExtra(EXTRA_TASK, task)
-            ContextCompat.startForegroundService(context, intent)
-            return true
+            return try {
+                ContextCompat.startForegroundService(context, intent)
+                Settings(context).switchedOn = true
+                true
+            } catch (_: IllegalStateException) { false }
+              catch (_: SecurityException) { false }
         }
 
         /** Turns Jarvis off and keeps it off until the user turns it on again. */
@@ -1314,7 +1353,8 @@ class JarvisService : Service() {
 
         /** For automatic starts (boot, phone control connecting): only if the user left Jarvis on. */
         fun startIfSwitchedOn(context: Context) {
-            if (Settings(context).switchedOn) start(context)
+            val settings = Settings(context)
+            if (settings.switchedOn && settings.wakeWordEnabled) start(context)
         }
     }
 }

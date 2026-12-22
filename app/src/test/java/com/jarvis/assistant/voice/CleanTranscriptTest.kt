@@ -8,6 +8,22 @@ import org.junit.Test
 class CleanTranscriptTest {
     private fun c(s: String) = VoiceInput.clean(s)
 
+    @Test fun russianWakeAndBargeIn() {
+        assertEquals("Который час", c("Джарвис, который час"))
+        assertEquals("Включи фонарик", c("шарвис включи фонарик"))
+        assertEquals("Выключи фонарик", c("джар вис выключи фонарик"))
+        assertEquals("", c("Джарвис"))
+        assertTrue(VoiceInput.isStopCommand("Стоп!"))
+        assertTrue(VoiceInput.isStopCommand("Отмена"))
+        assertFalse(VoiceInput.isStopCommand("Как работает стоп-кран?"))
+        val echo = VoiceInput.words("Сегодня хорошая погода").toSet()
+        assertFalse(VoiceInput.isBargeIn("хорошая погода", echo))
+        assertTrue(VoiceInput.isBargeIn("отмена", echo))
+        assertTrue(VoiceInput.isBargeIn("включи фонарик", echo))
+        assertTrue(VoiceInput.soundsLikeStop("Для отмены скажите стоп"))
+        assertTrue(VoiceInput.endsMidSentence("Открой календарь и"))
+    }
+
     @Test fun stripsWakeWordVariants() {
         assertEquals("Send my wife a message", c("hey jarvis send my wife a message"))
         assertEquals("Turn on the flashlight", c("Page Arvis turn on the flashlight"))

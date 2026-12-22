@@ -25,6 +25,7 @@ app/libs/*.part
 # Optional native engine and models for RealEngineTest (see CONTRIBUTING.md)
 /test-native/*
 !/test-native/README.md
+!/test-native/RussianVoiceSmoke.kt
 
 # JVM crash logs
 hs_err_pid*.log

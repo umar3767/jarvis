@@ -52,7 +52,7 @@ object SpeechModel {
  * audio stream, so nothing is lost between "Hey Jarvis" and what follows. Everything runs on
  * the phone. Callbacks are delivered on the main thread.
  */
-class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
+class VoiceInput(private val context: Context, val russian: Boolean = false, private val onWake: () -> Unit) {
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var spotter: KeywordSpotter? = null
@@ -145,7 +145,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         onBargeIn = bargeIn
         val custom = customWakePhrase
         speakingSaysName = (custom.isNotEmpty() && " ${words(spoken).joinToString(" ")} ".contains(" ${custom.lowercase()} ")) ||
-            words(spoken).any { it.length >= 4 && editDistance(it, "jarvis") <= 1 }
+            words(spoken).any { it.length >= 4 && (editDistance(it, "jarvis") <= 1 || editDistance(it, "джарвис") <= 1) }
         speakingSaysStop = soundsLikeStop(spoken)
         speakingWords = words(spoken).toSet()
         muted = false
@@ -157,16 +157,27 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
     }
 
     /** Loads whichever models are installed. Calls [ready] on the main thread with an error message or null. */
+    private val waiting = mutableListOf<(String?) -> Unit>()
+
     fun load(ready: (error: String?) -> Unit) {
         if (released) return
+        if (spotter != null && recognizer != null) {
+            main.post { if (!released) ready(null) }
+            return
+        }
+        waiting += ready
+        if (waiting.size > 1) return
+        val ru = File(context.filesDir, "asr-ru")
+        val available = russian && RussianVoice.speechReady(context.filesDir)
         Thread {
             val errors = mutableListOf<String>()
-            if (spotter == null && WakeModel.isInstalled(context)) {
+            if (spotter == null && (if (russian) available else WakeModel.isInstalled(context))) {
                 try {
-                    val dir = WakeModel.dir(context)
-                    File(dir, "jarvis_keywords.txt").writeText(WakeModel.KEYWORDS)
+                    val dir = if (russian) ru else WakeModel.dir(context)
+                    val keywords = File(dir, "jarvis_keywords.txt")
+                    keywords.writeText(if (russian) RussianVoice.WAKE else WakeModel.KEYWORDS)
                     spotter = KeywordSpotter(
-                        config = KeywordSpotterConfig(
+                        config = if (russian) RussianVoice.spotter(dir, keywords) else KeywordSpotterConfig(
                             featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
                             modelConfig = OnlineModelConfig(
                                 transducer = OnlineTransducerModelConfig(
@@ -177,23 +188,23 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                                 tokens = File(dir, "tokens.txt").absolutePath,
                                 numThreads = 1,
                             ),
-                            keywordsFile = File(dir, "jarvis_keywords.txt").absolutePath,
+                            keywordsFile = keywords.absolutePath,
                             keywordsScore = 2.0f,
                             keywordsThreshold = 0.1f,
                         ),
                     )
                 } catch (e: Throwable) { // native errors included: report, never crash
                     Log.e(TAG, "wake word model failed to load", e)
-                    errors += "The wake word couldn't start. Try downloading it again in Settings."
+                    errors += if (russian) "Не удалось запустить русскую активацию." else "The wake word couldn't start. Try downloading it again in Settings."
                 }
             }
-            if (recognizer == null && SpeechModel.isInstalled(context)) {
+            if (recognizer == null && (if (russian) available else SpeechModel.isInstalled(context))) {
                 try {
                     val dir = SpeechModel.dir(context)
                     recognizer = OnlineRecognizer(
                         config = OnlineRecognizerConfig(
                             featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                            modelConfig = OnlineModelConfig(
+                            modelConfig = if (russian) RussianVoice.transducer(ru, 2) else OnlineModelConfig(
                                 transducer = OnlineTransducerModelConfig(
                                     encoder = File(dir, "encoder.onnx").absolutePath,
                                     decoder = File(dir, "decoder.onnx").absolutePath,
@@ -213,7 +224,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                     )
                 } catch (e: Throwable) {
                     Log.e(TAG, "speech model failed to load", e)
-                    errors += "Offline speech recognition couldn't start; using Google's instead."
+                    errors += if (russian) "Не удалось запустить русское распознавание." else "Offline speech recognition couldn't start."
                 }
             }
             if (released) {
@@ -222,7 +233,11 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                 recognizer?.release(); recognizer = null
                 return@Thread
             }
-            main.post { if (!released) ready(errors.firstOrNull()) }
+            main.post {
+                val callbacks = waiting.toList()
+                waiting.clear()
+                for (callback in callbacks) if (!released) callback(errors.firstOrNull())
+            }
         }.start()
     }
 
@@ -316,7 +331,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
             val exit = runMic(gen, detectSilence = blocked <= MAX_BLOCKED_RESTARTS)
             if (!alive(gen)) return
             when (exit) {
-                MicExit.NO_PERMISSION -> { running = false; return }
+                MicExit.NO_PERMISSION -> { running = false; main.post { if (!released) onMicProblem?.invoke("permission", 0) }; return }
                 MicExit.STOPPED -> return
                 MicExit.RESTART -> Unit // switching microphone mode on purpose: reopen at once, not a failure
                 MicExit.FAILED, MicExit.BLOCKED -> {
@@ -375,9 +390,11 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                     Thread.sleep(20)
                     continue
                 }
-                if (n == 0) continue
+                if (n == 0) { Thread.sleep(10); continue }
                 errorReads = 0
                 reads++
+                if (reads % 10 == 0 && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) return MicExit.NO_PERMISSION
                 if (reads % 10 == 0 && record.recordingState != AudioRecord.RECORDSTATE_RECORDING) return MicExit.FAILED
                 // Checked every 0.3 s so the call-mode microphone is ready within a moment of Jarvis starting to speak.
                 if (reads % 3 == 0 && wantsEchoCancellation() != openedWithEcho) return MicExit.RESTART
@@ -389,7 +406,8 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                     // Android hands a blocked app endless exact zeros instead of an error.
                     if (isDigitalSilence(pcm, n)) { if (++zeroReads >= SILENT_READS) return MicExit.BLOCKED } else zeroReads = 0
                 }
-                if (muted) { level = 0f; continue }
+                if (muted || (!detectSilence && isDigitalSilence(pcm, n) && speakingWords == null &&
+                        synchronized(lock) { command == null && !capturing })) { level = 0f; continue }
                 val samples = FloatArray(n) { pcm[it] / 32768f }
                 // The room's noise is learnt only while waiting for the wake word, not from a command or Jarvis's own voice.
                 val waiting = speakingWords == null && synchronized(lock) { command == null && !capturing }
@@ -421,7 +439,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                 if (checkBargeIn(samples)) continue
                 val kws = spotter
                 if (kws != null && wakeEnabled && !(speakingWords != null && speakingSaysName)) {
-                    val phrase = customWakePhrase
+                    val phrase = if (russian) "" else customWakePhrase
                     if (phrase != streamPhrase) {
                         wakeStream?.release()
                         wakeStream = null
@@ -444,7 +462,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                             }
                             recent.clear()
                             speechSinceWake = false
-                            main.post { onWake() }
+                            main.post { if (alive(gen) && wakeEnabled) onWake() }
                             break
                         }
                     }
@@ -488,7 +506,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
             val callback = onBargeIn
             speakingWords = null
             onBargeIn = null
-            if (callback != null) main.post { callback(true) }
+            if (callback != null) main.post { if (!released) callback(true) }
             return true
         }
         val stream = echoStream ?: asr.createStream("").also { echoStream = it }
@@ -514,13 +532,13 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         speakingWords = null
         onBargeIn = null
         speechSinceWake = true
-        if (callback != null) main.post { callback(false) }
+        if (callback != null) main.post { if (!released) callback(false) }
         return true
     }
 
     private fun heardStop(samples: FloatArray): Boolean {
         val kws = spotter ?: return false
-        val stream = stopStream ?: kws.createStream(WakeModel.STOP_KEYWORD).also { stopStream = it }
+        val stream = stopStream ?: kws.createStream(if (russian) RussianVoice.STOP else WakeModel.STOP_KEYWORD).also { stopStream = it }
         stream.acceptWaveform(samples, SAMPLE_RATE)
         while (kws.isReady(stream)) {
             kws.decode(stream)
@@ -529,14 +547,17 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         return false
     }
 
-    private fun feedCommand(session: CommandSession, samples: FloatArray) {
+    // Never release a native stream concurrently with decode, or reuse it while replaying the pre-roll.
+    private fun feedCommand(session: CommandSession, samples: FloatArray): Unit = synchronized(lock) {
+        if (command !== session) return
         val asr = recognizer ?: return
         session.stream.acceptWaveform(samples, SAMPLE_RATE)
         while (asr.isReady(session.stream)) asr.decode(session.stream)
         session.samples += samples.size
-        val text = clean(stripEcho(asr.getResult(session.stream).text, session.echo), session.wakePhrase)
+        val heard = stripEcho(asr.getResult(session.stream).text, session.echo)
+        val text = clean(if (russian) heard.removePrefix("слушаю ").takeUnless { it == "слушаю" }.orEmpty() else heard, session.wakePhrase)
         if (text != session.text) {
-            synchronized(lock) { session.text = text }
+            session.text = text
             session.lastChangeAt = session.samples
         }
         val ms = { s: Long -> s * 1000 / SAMPLE_RATE }
@@ -551,10 +572,11 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
             else -> false
         }
         if (!done) return
-        synchronized(lock) { if (command === session) command = null }
+        command = null
         session.stream.release()
         val result = text.ifEmpty { null }
-        main.post { session.onResult(result) }
+        main.post { if (!released) session.onResult(result) }
+        Unit
     }
 
     companion object {
@@ -565,7 +587,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         /** Quiet needed when the words so far end mid-sentence ("... and", "... then", "search for"). */
         const val CONTINUATION_MS = 3500L
         /** Words after which a sentence is not finished. */
-        private val CONTINUES = setOf("and", "then", "also", "plus", "but", "after", "before", "so", "to", "for", "with",
+        private val CONTINUES = setOf("и", "затем", "потом", "and", "then", "also", "plus", "but", "after", "before", "so", "to", "for", "with",
             "the", "a", "an", "of", "in", "on", "into", "aur", "phir", "fir", "uske", "baad", "ke")
 
         /** True when [text] stops in the middle of a sentence, so more is coming. */
@@ -583,7 +605,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         private const val MAX_BLOCKED_RESTARTS = 2   // after that, assume the phone really outputs digital silence
 
         /** Words that mean "be quiet" when said over Jarvis. */
-        val STOP_WORDS = setOf("stop", "wait", "cancel", "quiet", "enough", "pause", "hold", "shush")
+        val STOP_WORDS = setOf("стоп", "отмена", "остановись", "замолчи", "хватит", "stop", "wait", "cancel", "quiet", "enough", "pause", "hold", "shush")
 
         /** Lower-case words, letters and apostrophes only. */
         fun words(text: String): List<String> =
@@ -596,7 +618,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         fun soundsLikeStop(spoken: String): Boolean {
             val ws = words(spoken)
             return ws.withIndex().any { (i, w) ->
-                w.startsWith("st") && w.length >= 3 && w[2] in "aeiouy" ||               // stop, stock, start, story, step
+                w.startsWith("стоп") || w.startsWith("отмен") || w.startsWith("st") && w.length >= 3 && w[2] in "aeiouy" ||               // stop, stock, start, story, step
                     w.startsWith("top") ||                                                  // top
                     (i > 0 && ws[i - 1].endsWith("s") && w.startsWith("to") && w.length <= 4) // "its top", "bus too"
             }
@@ -611,6 +633,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         fun isBargeIn(heard: String, spoken: Set<String>): Boolean {
             val foreign = words(heard).filter { w -> !isEcho(w, spoken) }
             if (foreign.any { it in STOP_WORDS }) return true
+            if (foreign.count { w -> w.length >= 3 && w.any { it in 'а'..'я' } } >= 2) return true
             return foreign.count { it.length >= 2 } >= 3
         }
 
@@ -626,7 +649,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         /** "Stop", "never mind" and the like: the user wants Jarvis to stop, not to do something. */
         fun isStopCommand(text: String): Boolean {
             val t = words(text).joinToString(" ")
-            return t in setOf("stop", "stop it", "stop that", "stop talking", "cancel", "cancel that", "never mind", "nevermind",
+            return t in setOf("стоп", "отмена", "отмени", "остановись", "замолчи", "хватит", "stop", "stop it", "stop that", "stop talking", "cancel", "cancel that", "never mind", "nevermind",
                 "shut up", "be quiet", "quiet", "enough", "that's enough", "thats enough", "okay stop", "ok stop", "wait", "hold on", "no stop")
         }
         private const val MIN_SPEECH_LEVEL = 0.02f
@@ -635,6 +658,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         /** The longest command: long enough for several steps said in one go. */
         const val MAX_COMMAND_MS = 30_000L
 
+        private val RU_NAMES = setOf("жарвис", "чарвис", "джавис", "джарвист", "жарвист", "шарвис", "джервис", "тарвис")
         private val LEADING_YES = Regex("^(?i)yes[,.!?]*\\s+")
 
         /**
@@ -656,6 +680,8 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                     val one = letters(words[i])
                     val two = if (i + 1 < words.size) one + letters(words[i + 1]) else ""
                     when {
+                        one == "джарвис" || (i == 0 && one in RU_NAMES) -> { cut = i + 1; break }
+                        two == "джарвис" -> { cut = i + 2; break }
                         one.length >= 4 && editDistance(one, "jarvis") <= 1 -> { cut = i + 1; break }
                         two.length >= 5 && editDistance(two, "jarvis") <= 1 -> { cut = i + 2; break } // "jar vis"
                     }

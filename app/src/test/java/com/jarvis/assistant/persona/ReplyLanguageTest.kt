@@ -18,6 +18,11 @@ class ReplyLanguageTest {
     }
 
     @Test
+    fun russianRecognitionUsesRussianRegardlessOfPhoneLocale() {
+        assertEquals("ru-RU", ReplyLanguage.recognizerTag("ru", Locale.US))
+    }
+
+    @Test
     fun hindiModeListensInHindi() {
         assertEquals("hi-IN", ReplyLanguage.recognizerTag("hi", Locale.US))
     }

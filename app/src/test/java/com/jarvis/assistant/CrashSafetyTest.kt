@@ -58,6 +58,7 @@ class CrashSafetyTest {
 
     @Test
     fun activateSurvivesWakeWordEngineFailing() {
+        Settings(ctx).speechLanguage = "en"
         fakeInstall(WakeModel.dir(ctx), WakeModel.KEEP_FILES)
         fakeInstall(SpeechModel.dir(ctx), SpeechModel.KEEP_FILES)
         Settings(ctx).switchedOn = true
@@ -72,6 +73,7 @@ class CrashSafetyTest {
 
     @Test
     fun kokoroFailingFallsBackAndStillFinishesSpeaking() {
+        Settings(ctx).voiceEngine = "kokoro"
         fakeInstall(Kokoro.modelDir(ctx), listOf("voices.bin", "model.int8.onnx", "tokens.txt"))
         val speaker = Speaker(ctx)
         assertTrue(speaker.usingKokoro)

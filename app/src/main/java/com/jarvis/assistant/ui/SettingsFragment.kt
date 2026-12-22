@@ -19,6 +19,7 @@ import androidx.appcompat.app.AlertDialog
 import com.jarvis.assistant.R
 import com.jarvis.assistant.service.JarvisService
 import com.jarvis.assistant.voice.WakePhrase
+import com.jarvis.assistant.voice.RussianVoice
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -49,6 +50,7 @@ class SettingsFragment : Fragment() {
         val activity = requireActivity()
 
         // Voice
+        ui.engineChips.addChoice("Дмитрий · офлайн", RussianVoice.PIPER)
         ui.engineChips.addChoice(getString(R.string.engine_kokoro), "kokoro")
         ui.engineChips.addChoice(getString(R.string.engine_system), "system")
         CLOUD_VOICES.forEach { ui.engineChips.addChoice(it.name, it.id) }
@@ -57,6 +59,7 @@ class SettingsFragment : Fragment() {
             saveCloudFields()
             settings.voiceEngine = ui.engineChips.selectedTag ?: "kokoro"
             showVoiceSection()
+            refreshers.forEach { it() }
         }
         refreshers += Setup.bindRows(activity, ui.kokoroRow, listOf(Setup.Item.VOICE))
         KOKORO_VOICES.forEach { ui.voiceChips.addChoice("${it.name} · ${if (it.accent.startsWith("British")) "UK" else "US"}", it.sid.toString()) }
@@ -73,6 +76,13 @@ class SettingsFragment : Fragment() {
             settings.voiceSpeed = v
             ui.speedLabel.text = speedText(v)
         }
+        ui.pitch.value = Math.round(settings.voicePitch * 20) / 20f
+        ui.pitchLabel.text = getString(R.string.voice_pitch, ui.pitch.value)
+        ui.pitch.addOnChangeListener { _, v, _ ->
+            settings.voicePitch = v
+            ui.pitchLabel.text = getString(R.string.voice_pitch, v)
+        }
+        ui.assistantRole.setOnClickListener { AssistActivity.requestRole(activity) }
         ui.previewButton.setOnClickListener { previewVoice() }
         showVoiceSection()
 
@@ -85,7 +95,10 @@ class SettingsFragment : Fragment() {
 
         // Wake word
         refreshers += Setup.bindRows(activity, ui.wakeRow, listOf(Setup.Item.WAKE_WORD, Setup.Item.SPEECH))
-        ui.customWake.text = getString(R.string.wake_phrase_value, settings.wakePromptPhrase)
+        refreshers += {
+            ui.customWake.visibility = if (settings.speechLanguage == "ru") View.GONE else View.VISIBLE
+            ui.customWake.text = getString(R.string.wake_phrase_value, settings.wakePromptPhrase)
+        }
         ui.customWake.setOnClickListener { editWakePhrase() }
         ui.wakeSwitch.isChecked = settings.wakeWordEnabled
         if (isLite) {
@@ -121,7 +134,7 @@ class SettingsFragment : Fragment() {
         }
         // Assistant behaviour: AI mode, voice language, safety and memory switches, on-phone model status.
         runCatching {
-            refreshers += AssistantSection.attach(requireContext(), settings, ui.scroll.getChildAt(0) as ViewGroup)
+            refreshers += AssistantSection.attach(requireContext(), settings, ui.scroll.getChildAt(0) as ViewGroup) { refreshers.forEach { it() } }
         }.onFailure { android.util.Log.e("Settings", "could not add the Assistant section", it) }
         val content = ui.scroll.getChildAt(0) as ViewGroup
         val controls = content.children.filter { it != ui.index }.toList()
@@ -153,6 +166,7 @@ class SettingsFragment : Fragment() {
                     val voice = when (val id = settings.voiceEngine) {
                         "system" -> "Системный"
                         "kokoro" -> "Kokoro"
+                        RussianVoice.PIPER -> "Дмитрий"
                         else -> CLOUD_VOICES.firstOrNull { it.id == id }?.name ?: id
                     }
                     Entry("Голос", voice) { details(ui.voiceTitle) }
@@ -208,7 +222,7 @@ class SettingsFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        Kokoro.warmUp(requireContext()) // so Preview responds quickly
+        if (settings.voiceEngine == "kokoro") Kokoro.warmUp(requireContext()) // so Preview responds quickly
         Downloads.listen(onDownload)
         refreshers.forEach { it() }
     }
@@ -226,7 +240,7 @@ class SettingsFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        preview?.stop()
+        preview?.shutdown()
         preview = null
         refreshers.clear()
         _ui = null
@@ -237,7 +251,11 @@ class SettingsFragment : Fragment() {
 
     private fun showVoiceSection() {
         val engine = settings.voiceEngine
-        ui.kokoroSection.visibility = if (engine == "kokoro") View.VISIBLE else View.GONE
+        ui.kokoroSection.visibility = if (engine == "kokoro" || engine == RussianVoice.PIPER) View.VISIBLE else View.GONE
+        ui.kokoroTip.visibility = if (engine == "kokoro") View.VISIBLE else View.GONE
+        ui.voiceChips.visibility = ui.kokoroTip.visibility
+        ui.pitch.visibility = if (engine == RussianVoice.PIPER || engine == "system") View.VISIBLE else View.GONE
+        ui.pitchLabel.visibility = ui.pitch.visibility
         val preset = CLOUD_VOICES.firstOrNull { it.id == engine }
         ui.cloudSection.visibility = if (preset != null) View.VISIBLE else View.GONE
         ui.voiceError.visibility = View.GONE
@@ -280,14 +298,10 @@ class SettingsFragment : Fragment() {
         if (settings.voiceEngine == "kokoro" && !Kokoro.isInstalled(requireContext())) {
             Toast.makeText(requireContext(), getString(R.string.kokoro_not_downloaded), Toast.LENGTH_SHORT).show()
         }
-        val voice = when {
-            cloud != null -> "${cloud.name}"
-            else -> KOKORO_VOICES.firstOrNull { it.sid == settings.kokoroSpeaker }?.name ?: "Jarvis"
-        }
         ui.previewButton.isEnabled = false
         ui.previewButton.text = getString(R.string.speaking_ellipsis)
         val speaker = preview ?: Speaker(requireContext()).also { preview = it }
-        speaker.speak("Good evening. This is the $voice voice. All systems are online and ready when you are.") {
+        speaker.speak(if (settings.voiceEngine == "kokoro") "Good evening. How may I help?" else "Добрый день. К вашим услугам, сэр. Чем могу помочь?") {
             _ui?.let {
                 it.previewButton.isEnabled = true
                 it.previewButton.setText(R.string.preview_voice)
@@ -299,7 +313,7 @@ class SettingsFragment : Fragment() {
                 it.voiceError.text = when {
                     factor != null -> it.root.context.getString(R.string.kokoro_slow, factor)
                     cloud != null -> it.root.context.getString(R.string.played_backup, error)
-                    else -> it.root.context.getString(R.string.kokoro_problem, error)
+                    else -> error
                 }
             }
         }

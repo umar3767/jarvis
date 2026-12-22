@@ -38,8 +38,11 @@ class BackgroundStepTest {
 
     @Test
     fun permissionsAndServicesMatchEdition() {
-        val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
+        val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS or PackageManager.GET_ACTIVITIES
         val info = ctx.packageManager.getPackageInfo(ctx.packageName, flags)
+        val assist = info.activities.orEmpty().single { it.name.endsWith(".AssistActivity") }
+        assertTrue(assist.exported)
+        assertEquals("android.permission.STATUS_BAR_SERVICE", assist.permission)
         val permissions = info.requestedPermissions!!.toSet()
         assertTrue(Manifest.permission.RECORD_AUDIO in permissions)
         for (permission in listOf(

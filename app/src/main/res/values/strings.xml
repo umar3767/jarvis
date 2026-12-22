@@ -44,7 +44,7 @@
     <string name="settings_title">Настройки</string>
     <string name="kokoro_voice_tip">Voice: George and Lewis sound most like the films</string>
     <string name="cloud_voice_note">Needs an internet connection. If the voice can\'t be reached, Jarvis uses Kokoro or the phone\'s voice instead.</string>
-    <string name="preview_voice">Preview voice</string>
+    <string name="preview_voice">Прослушать</string>
     <string name="section_listening">Активация</string>
     <string name="listen_wake_word">Listen for the wake word</string>
     <string name="change_wake_phrase">Change wake phrase</string>
@@ -65,13 +65,13 @@
     <string name="allow_screenshots">Let vision models see screenshots</string>
     <string name="max_steps">Max steps per task</string>
     <string name="rerun_setup">Run the setup walkthrough again</string>
-    <string name="engine_kokoro">Kokoro · on phone</string>
-    <string name="engine_system">System voice</string>
+    <string name="engine_kokoro">Kokoro · English</string>
+    <string name="engine_system">Системный голос</string>
     <string name="wake_phrase_value">Wake phrase · %1$s</string>
     <string name="custom_wake_title">Custom wake phrase</string>
     <string name="custom_wake_message">Add an English phrase to use alongside Hey Jarvis. Clear it to use the default.</string>
     <string name="wake_phrase_invalid">Use English letters and spaces, up to 40 characters.</string>
-    <string name="voice_speed">Speed %1$.2f×</string>
+    <string name="voice_speed">Темп %1$.2f×</string>
     <string name="add_key_first">Add your %1$s API key first.</string>
     <string name="kokoro_not_downloaded">Download the Kokoro voice first. Playing the system voice for now.</string>
     <string name="speaking_ellipsis">Speaking…</string>
@@ -122,7 +122,7 @@
     <string name="mode_auto_hint">Short, simple questions use the model on your phone. Hard, current-events or Hindi questions use your cloud models when the internet works.</string>
     <string name="mode_online_hint">Cloud models first, the on-phone model if the internet is down.</string>
     <string name="mode_offline_hint">Only the on-phone model answers. Nothing leaves your phone.</string>
-    <string name="lang_hi_hint">Uses Google speech recognition (needs the Google app; it may use the internet). Wake word still works offline. Replies are spoken in English.</string>
+    <string name="lang_hi_hint">Uses Google speech recognition (needs the Google app; it may use the internet). Wake word still works offline. Russian replies require a Russian voice.</string>
     <string name="lang_en_hint">Offline recognition on your phone. English only.</string>
     <string name="models_title">Модели</string>
     <string name="models_intro">Jarvis uses your primary model (★). Tap a model to edit it or make it primary.</string>
@@ -172,7 +172,7 @@
     <string name="ob_welcome_body">Я Jarvis. Настроим голос, разрешения и подключение к модели. Любой шаг можно пропустить.</string>
     <string name="get_started">Начать</string>
     <string name="ob_mic_title">Доступ к микрофону</string>
-    <string name="ob_mic_body">Микрофон нужен для голосовых команд. Фраза «Hey Jarvis» распознаётся на устройстве.</string>
+    <string name="ob_mic_body">Микрофон нужен для голосовых команд. Фраза «Джарвис» распознаётся на устройстве.</string>
     <string name="allow_microphone">Разрешить микрофон</string>
     <string name="ob_control_title">Управление телефоном</string>
     <string name="ob_control_body">Служба специальных возможностей позволяет читать экран, нажимать и вводить текст. Содержимое экрана может быть отправлено выбранной модели. Если вы согласны, откройте настройки и выберите Jarvis в разделе специальных возможностей.</string>
@@ -183,7 +183,7 @@
     <string name="ob_bg_body">Исключение из экономии заряда помогает слышать вас при выключенном экране. Оно может увеличить расход батареи. Этот шаг необязателен.</string>
     <string name="continue_anyway">Всё равно продолжить</string>
     <string name="ob_dl_title">Голос и слух</string>
-    <string name="ob_dl_body">Английские модели для активации, распознавания и синтеза речи работают на устройстве после загрузки.</string>
+    <string name="ob_dl_body">Скачайте модели для локального вызова «Джарвис», распознавания и озвучки. Без модели распознавания Android может передавать звук в сеть.</string>
     <string name="download_all">Загрузить всё (175 МБ)</string>
     <string name="ob_model_title">Выберите модель</string>
     <string name="ob_model_body_none">Подключите модель на своём компьютере или личный аккаунт провайдера. Облачные запросы передаются провайдеру и могут тарифицироваться.</string>
@@ -244,4 +244,6 @@
     <string name="steps_load_failed">Couldn’t load the recorded steps.</string>
     <string name="no_steps">No steps were recorded for this task.</string>
     <string name="step_of">Step %1$d of %2$d\n\n%3$s</string>
+    <string name="assistant_role">Системный ассистент</string>
+    <string name="voice_pitch">Высота голоса %1$.2f×</string>
 </resources>

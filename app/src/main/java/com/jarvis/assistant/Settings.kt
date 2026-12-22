@@ -106,7 +106,7 @@ class Settings(context: Context) {
         get() = prefs.getString("custom_wake_phrase", "").orEmpty()
         set(v) = prefs.edit().putString("custom_wake_phrase", v).apply()
 
-    val wakePromptPhrase get() = customWakePhrase.ifEmpty { com.jarvis.assistant.voice.WakePhrase.DEFAULT }
+    val wakePromptPhrase get() = if (speechLanguage == "ru") "Джарвис" else customWakePhrase.ifEmpty { com.jarvis.assistant.voice.WakePhrase.DEFAULT }
 
     var wakeWordEnabled: Boolean
         get() = prefs.getBoolean("wake_enabled", true)
@@ -274,12 +274,16 @@ class Settings(context: Context) {
      * cloud voice in [CLOUD_VOICES] ("openai", "gemini", "elevenlabs", "fish", "custom").
      */
     var voiceEngine: String
-        get() = prefs.getString("voice_engine", "kokoro")!!
+        get() = prefs.getString("voice_engine", "dmitri")!!
         set(v) = prefs.edit().putString("voice_engine", v).apply()
 
     var kokoroSpeaker: Int
         get() = prefs.getInt("kokoro_sid", KOKORO_VOICES.first().sid)
         set(v) = prefs.edit().putInt("kokoro_sid", v).apply()
+
+    var voicePitch: Float
+        get() = prefs.getFloat("voice_pitch", 0.95f).coerceIn(0.8f, 1.2f)
+        set(v) = prefs.edit().putFloat("voice_pitch", v.coerceIn(0.8f, 1.2f)).apply()
 
     var voiceSpeed: Float
         get() = prefs.getFloat("voice_speed", 1.0f)
@@ -347,10 +351,10 @@ class Settings(context: Context) {
         get() = AiMode.parse(prefs.getString("ai_mode", null))
         set(v) = prefs.edit().putString("ai_mode", v.name).apply()
 
-    /** "en" = offline English recognizer; "hi" = Google recognizer in Hindi (also understands Hinglish). */
+    /** Russian and English have separate local models. Hindi uses Android recognition. */
     var speechLanguage: String
-        get() = prefs.getString("speech_lang", "en") ?: "en"
-        set(v) = prefs.edit().putString("speech_lang", if (v == "hi") "hi" else "en").apply()
+        get() = prefs.getString("speech_lang", "ru") ?: "ru"
+        set(v) = prefs.edit().putString("speech_lang", if (v == "hi" || v == "en") v else "ru").apply()
 
     /** Ask before placing calls or sending messages. */
     var confirmSensitive: Boolean

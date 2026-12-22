@@ -105,7 +105,6 @@ object Kokoro {
         } ?: start(app, text, speaker, speed, playing = true).also { wasPrepared = false }
         player.execute {
             var firstAudioAt = 0L
-            var failedHere = false
             try {
                 val out = AudioOut.Playback(ticket)
                 speech.pacer.startPlaying()
@@ -125,14 +124,17 @@ object Kokoro {
             } catch (e: Throwable) {
                 Log.e(TAG, "playback failed", e)
                 lastError = "Speaking failed: $e"
-                failedHere = true
             }
             if (!AudioOut.isCurrent(ticket)) speech.cancelled = true // stop making what nobody will hear
             Log.i(TAG, "timing firstAudio=${if (firstAudioAt == 0L) -1 else firstAudioAt - queuedAt}ms " +
                 "total=${SystemClock.elapsedRealtime() - queuedAt}ms prepared=$wasPrepared chars=${text.length}")
             // Nothing was heard because Kokoro failed: let the caller say it with another voice instead of staying silent.
-            val silent = firstAudioAt == 0L && (failedHere || speech.failed)
-            if (AudioOut.isCurrent(ticket)) main.post(if (silent && onFailed != null) onFailed else onDone)
+            val silent = firstAudioAt == 0L
+            main.post {
+                if (AudioOut.isCurrent(ticket)) {
+                    if (silent && onFailed != null) onFailed() else onDone()
+                }
+            }
         }
     }
 
@@ -144,7 +146,7 @@ object Kokoro {
      */
     fun prepare(context: Context, text: String, speaker: Int, speed: Float) {
         val app = context.applicationContext
-        if (!isInstalled(app) || failed) return
+        if (failed || (speaker != RussianVoice.SPEAKER && !isInstalled(app))) return
         val key = key(text, speaker, speed)
         synchronized(prepared) {
             if (key in prepared) return
@@ -167,8 +169,6 @@ object Kokoro {
     private class Speech(val pacer: SpeechPacer) {
         val audio = LinkedBlockingQueue<FloatArray>()
         @Volatile var cancelled = false
-        /** Making the audio failed (the model couldn't load or run). */
-        @Volatile var failed = false
     }
 
     private val END = FloatArray(0)
@@ -179,7 +179,7 @@ object Kokoro {
 
     /** Begins making [text] on the voice thread. [playing] says whether it is being played from the start. */
     private fun start(app: Context, text: String, speaker: Int, speed: Float, playing: Boolean): Speech {
-        val stock = text in STOCK_PHRASES
+        val stock = speaker != RussianVoice.SPEAKER && text in STOCK_PHRASES
         val pacer = when {
             stock -> SpeechPacer(this.speed, text.length, text.length) // made whole, as it is kept for next time
             // Speech made ahead on a phone that is comfortably fast has time in hand, so its first piece need not be as short.
@@ -194,11 +194,15 @@ object Kokoro {
                 if (cached != null) {
                     speech.audio += cached
                 } else {
-                    val engine = engine(app) ?: throw IllegalStateException("Kokoro unavailable")
+                    val dmitri = speaker == RussianVoice.SPEAKER
+                    val engine = engine(app, dmitri) ?: throw IllegalStateException("Voice unavailable")
+                    val pitch = if (dmitri) com.jarvis.assistant.Settings(app).voicePitch else 1f
                     val heard = if (stock) ArrayList<FloatArray>() else null
                     val t0 = SystemClock.elapsedRealtime()
                     makePaced(text, pacer, SAMPLE_RATE, out = { speech.audio += it; !speech.cancelled }) { piece, emit ->
-                        engine.generateWithCallback(piece, speaker, speed, ChunkCallback { samples ->
+                        engine.generateWithCallback(piece, if (dmitri) 0 else speaker, speed / pitch, ChunkCallback { pcm ->
+                            // Piper produces 22.05 kHz. Compensate the playback pitch change in synthesis speed.
+                            val samples = if (dmitri) AudioOut.resample(pcm, (22050 * pitch).toInt()) else pcm
                             heard?.add(samples)
                             emit(samples)
                         })
@@ -212,7 +216,6 @@ object Kokoro {
             } catch (e: Throwable) {
                 Log.e(TAG, "speak failed", e)
                 lastError = "Speaking failed: $e"
-                speech.failed = true
             } finally {
                 speech.audio += END
                 scheduleUnload()
@@ -256,15 +259,22 @@ object Kokoro {
         override fun invoke(samples: FloatArray): Int = if (onChunk(samples)) 1 else 0 // 0 = stop generating
     }
 
-    private fun engine(context: Context): OfflineTts? {
-        tts?.let { return it }
+    private var dmitriLoaded = false
+    private fun engine(context: Context, dmitri: Boolean = false): OfflineTts? {
+        tts?.let {
+            if (dmitri == dmitriLoaded) return it
+            it.release()
+            tts = null
+        }
+        dmitriLoaded = dmitri
         if (failed) return null
         return try {
             val dir = modelDir(context)
             val t0 = SystemClock.elapsedRealtime()
             OfflineTts(
                 config = OfflineTtsConfig(
-                    model = OfflineTtsModelConfig(
+                    model = if (dmitri) RussianVoice.piper(File(context.filesDir, "piper-ru"), VOICE_THREADS)
+                    else OfflineTtsModelConfig(
                         kokoro = OfflineTtsKokoroModelConfig(
                             model = File(dir, "model.int8.onnx").absolutePath,
                             voices = File(dir, "voices.bin").absolutePath,

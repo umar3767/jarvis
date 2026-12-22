@@ -37,6 +37,19 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.Jarvis">
 
+        <!-- Only system components can start a microphone session via the assist gesture. -->
+        <activity
+            android:name=".ui.AssistActivity"
+            android:permission="android.permission.STATUS_BAR_SERVICE"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"

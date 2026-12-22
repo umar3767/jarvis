@@ -16,6 +16,7 @@ object ReplyLanguage {
      * phone's language, so a phone set to Hindi heard English commands as Hindi.
      */
     fun recognizerTag(speechLanguage: String, phone: Locale = Locale.getDefault()): String = when {
+        speechLanguage == "ru" -> "ru-RU"
         speechLanguage == "hi" -> "hi-IN"
         else -> englishTag(phone)
     }

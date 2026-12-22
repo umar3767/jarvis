@@ -244,4 +244,6 @@
     <string name="steps_load_failed">दर्ज कदम लोड नहीं हो सके।</string>
     <string name="no_steps">इस काम के लिए कोई कदम दर्ज नहीं हुआ।</string>
     <string name="step_of">कदम %1$d / %2$d\n\n%3$s</string>
+    <string name="assistant_role">Системный ассистент</string>
+    <string name="voice_pitch">Высота голоса %1$.2f×</string>
 </resources>

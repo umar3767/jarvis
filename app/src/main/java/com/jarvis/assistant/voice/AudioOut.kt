@@ -99,7 +99,7 @@ object AudioOut {
         }
     }
 
-    private fun resample(x: FloatArray, from: Int): FloatArray {
+    internal fun resample(x: FloatArray, from: Int): FloatArray {
         val ratio = from.toDouble() / SAMPLE_RATE
         val n = (x.size / ratio).toInt()
         return FloatArray(n) { i ->

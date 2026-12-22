@@ -3,6 +3,7 @@ package com.jarvis.assistant.voice
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -21,17 +22,28 @@ class CommandListener(private val context: Context) {
      * [language] is a BCP-47 tag such as "hi-IN". Google's Hindi recognizer also understands Hinglish (English words
      * inside Hindi sentences) and may answer in Devanagari or Roman letters; the command router accepts both.
      */
-    fun listen(language: String?, onResult: (String?) -> Unit) {
+    private fun local() = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    fun available(offline: Boolean) = if (offline) local() else SpeechRecognizer.isRecognitionAvailable(context) || local()
+
+    fun listen(language: String?, onResult: (String?) -> Unit) = listen(language, false, onResult)
+
+    fun listen(language: String?, offline: Boolean, onResult: (String?) -> Unit) {
         cancel()
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) { onResult(null); return }
-        val r = SpeechRecognizer.createSpeechRecognizer(context)
+        val r = try {
+            when {
+                Build.VERSION.SDK_INT >= 31 && local() && (offline || language == "ru-RU") ->
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                !offline && SpeechRecognizer.isRecognitionAvailable(context) -> SpeechRecognizer.createSpeechRecognizer(context)
+                else -> { onResult(null); return }
+            }
+        } catch (_: RuntimeException) { onResult(null); return }
         recognizer = r
         var delivered = false
         fun deliver(text: String?) {
-            if (delivered) return
+            if (delivered || recognizer !== r) return
             delivered = true
+            recognizer = null
             r.destroy()
-            if (recognizer === r) recognizer = null
             onResult(text)
         }
         r.setRecognitionListener(object : RecognitionListener {
@@ -44,7 +56,14 @@ class CommandListener(private val context: Context) {
                     },
                 )
             }
-            override fun onError(error: Int) = deliver(null)
+            override fun onError(error: Int) {
+                if (recognizer === r && (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                        error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)) {
+                    android.widget.Toast.makeText(context, "Язык недоступен. Загрузите модель в настройках активации.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+                deliver(null)
+            }
             override fun onReadyForSpeech(params: Bundle?) = Unit
             override fun onBeginningOfSpeech() = Unit
             override fun onRmsChanged(rmsdB: Float) = Unit
@@ -63,11 +82,13 @@ class CommandListener(private val context: Context) {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language)
         }
-        r.startListening(intent)
+        if (language == "ru-RU" || offline) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        try { r.startListening(intent) } catch (_: RuntimeException) { deliver(null) }
     }
 
     fun cancel() {
-        recognizer?.destroy()
+        val old = recognizer
         recognizer = null
+        old?.destroy()
     }
 }

@@ -27,7 +27,10 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
     private var speakingWithSystem = false
     private var speakingWithKokoro = false
     val playbackFailed get() = (speakingWithSystem && system.playbackFailed) || (speakingWithKokoro && Kokoro.lastError != null)
-    val canSpeakOffline get() = kokoroReady
+    private val dmitriReady get() = RussianVoice.voiceReady(app.filesDir) && !Kokoro.failed
+    private fun russian(text: String) = text.any { it in 'А'..'я' || it == 'ё' || it == 'Ё' } ||
+        (text.none { it.isLetter() } && settings.speechLanguage == "ru")
+    val canSpeakOffline get() = if (settings.speechLanguage == "ru") dmitriReady else kokoroReady
     private var usedCloud = false
     private var configurationError: String? = null
     /** Whether the current speech can report its loudness (everything except Android's voice). */
@@ -44,14 +47,17 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
 
     /** The last problem with the chosen voice, for Settings. */
     val lastError: String?
-        get() = configurationError ?: if (cloudConfig() != null || settings.voiceEngine in CLOUD_VOICES.map { it.id }) cloud.lastError else Kokoro.lastError
+        get() = if (speakingWithSystem && system.playbackFailed) "Системная озвучка недоступна. Установите локальный голос для этого языка." else configurationError ?: if (cloudConfig() != null || settings.voiceEngine in CLOUD_VOICES.map { it.id }) cloud.lastError else Kokoro.lastError
 
     fun speak(text: String, onDone: () -> Unit = {}) {
         val config = cloudConfig()
         configurationError = null
         speakingWithSystem = false
         speakingWithKokoro = false
-        if (offlineOnly) {
+        measurable = false
+        if ((offlineOnly || settings.aiMode == AiMode.OFFLINE || config == null) && russian(text)) {
+            speakLocally(text, onDone)
+        } else if (offlineOnly) {
             if (kokoroReady) {
                 speakingWithKokoro = true
                 Kokoro.speak(app, text, settings.kokoroSpeaker, settings.voiceSpeed, onDone)
@@ -71,6 +77,17 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
     }
 
     private fun speakLocally(text: String, onDone: () -> Unit) {
+        if (russian(text)) {
+            if (dmitriReady && settings.voiceEngine != "system") {
+                measurable = true
+                speakingWithKokoro = true
+                Kokoro.speak(app, text, RussianVoice.SPEAKER, settings.voiceSpeed, onDone) { speakWithSystem(text, onDone) }
+            } else {
+                if (settings.voiceEngine == RussianVoice.PIPER) configurationError = "Дмитрий недоступен. Используется системный русский голос."
+                speakWithSystem(text, onDone)
+            }
+            return
+        }
         if (offlineOnly) { speak(text, onDone); return }
         // Kokoro when chosen, or as the fallback for a cloud voice; otherwise Android's voice.
         if (kokoroReady && settings.voiceEngine != "system") {
@@ -88,8 +105,9 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
         speakingWithKokoro = false
         speakingWithSystem = true
         measurable = false
-        // Replies are in English, so read them with an English voice whatever the phone's language is.
-        system.locale = java.util.Locale.forLanguageTag(ReplyLanguage.englishTag())
+        system.locale = java.util.Locale.forLanguageTag(if (russian(text)) "ru-RU" else ReplyLanguage.englishTag())
+        system.pitch = settings.voicePitch
+        system.speed = settings.voiceSpeed
         system.speak(text, onDone)
     }
 
@@ -98,7 +116,10 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
      * meanwhile. Only Kokoro uses this; the other voices start quickly enough without it.
      */
     fun prepare(text: String) {
-        if (cloudConfig() == null && kokoroReady && settings.voiceEngine != "system") {
+        if (settings.voiceEngine == "system" || cloudConfig() != null) return
+        if (russian(text)) {
+            if (dmitriReady) Kokoro.prepare(app, text, RussianVoice.SPEAKER, settings.voiceSpeed)
+        } else if (kokoroReady) {
             Kokoro.prepare(app, text, settings.kokoroSpeaker, settings.voiceSpeed)
         }
     }

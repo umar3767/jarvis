@@ -9,8 +9,8 @@ import com.jarvis.assistant.Settings
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED || !Settings(context).startOnBoot) return
-        // Newer Android versions may refuse to start a microphone service at boot; the
-        // accessibility service retries once it connects.
+        // API 34+ requires a visible user action to start a microphone foreground service.
+        if (android.os.Build.VERSION.SDK_INT >= 34) return
         runCatching { JarvisService.startIfSwitchedOn(context) }.onFailure { Log.w("Jarvis", "boot start refused", it) }
     }
 }
