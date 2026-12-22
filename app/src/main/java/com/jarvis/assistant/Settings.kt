@@ -97,9 +97,9 @@ class Settings(context: Context) {
         get() = prefs.getInt("max_steps", 40)
         set(v) = prefs.edit().putInt("max_steps", v).apply()
 
-    /** Whether the model may request screenshots (needs a vision-capable model and Android 11+). */
+    /** Whether the model may request screenshots (needs a vision-capable model and Android 14+). */
     var allowScreenshots: Boolean
-        get() = prefs.getBoolean("screenshots", true) // on by default, as in the first versions
+        get() = prefs.getBoolean("screenshots", false)
         set(v) = prefs.edit().putBoolean("screenshots", v).apply()
 
     var customWakePhrase: String
@@ -356,10 +356,6 @@ class Settings(context: Context) {
         get() = prefs.getString("speech_lang", "ru") ?: "ru"
         set(v) = prefs.edit().putString("speech_lang", if (v == "hi" || v == "en") v else "ru").apply()
 
-    /** Ask before placing calls or sending messages. */
-    var confirmSensitive: Boolean
-        get() = prefs.getBoolean("confirm_sensitive", true)
-        set(v) = prefs.edit().putBoolean("confirm_sensitive", v).apply()
 
     /** Let cloud models see memories you asked Jarvis to keep. Off by default: memories stay on the phone. */
     var shareMemoryWithCloud: Boolean

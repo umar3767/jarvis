@@ -51,6 +51,9 @@ class BackgroundStepTest {
             "com.termux.permission.RUN_COMMAND",
         )) assertEquals(permission, !isLite, permission in permissions)
         assertEquals(!isLite, info.services.orEmpty().any { it.name.endsWith(".JarvisAccessibilityService") })
+        val notifications = info.services.orEmpty().singleOrNull { it.name.endsWith(".JarvisNotifications") }
+        assertEquals(!isLite, notifications != null)
+        if (!isLite) assertEquals(Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE, notifications?.permission)
         assertEquals(!isLite, info.receivers.orEmpty().any { it.name.endsWith(".BootReceiver") })
     }
 

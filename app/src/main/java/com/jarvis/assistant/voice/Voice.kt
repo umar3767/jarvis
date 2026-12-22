@@ -49,8 +49,10 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
     val lastError: String?
         get() = if (speakingWithSystem && system.playbackFailed) "Системная озвучка недоступна. Установите локальный голос для этого языка." else configurationError ?: if (cloudConfig() != null || settings.voiceEngine in CLOUD_VOICES.map { it.id }) cloud.lastError else Kokoro.lastError
 
-    fun speak(text: String, onDone: () -> Unit = {}) {
-        val config = cloudConfig()
+    fun speak(text: String, onDone: () -> Unit = {}) = speak(text, false, onDone)
+
+    fun speak(text: String, local: Boolean, onDone: () -> Unit) {
+        val config = if (local) null else cloudConfig()
         configurationError = null
         speakingWithSystem = false
         speakingWithKokoro = false

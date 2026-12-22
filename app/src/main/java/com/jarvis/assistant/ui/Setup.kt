@@ -102,8 +102,7 @@ object Setup {
         }
     }
 
-    private fun isAccessibilityEnabled(context: Context): Boolean {
-        if (JarvisAccessibilityService.instance != null) return true
+    internal fun isAccessibilityEnabled(context: Context): Boolean {
         val enabled = Secure.getString(context.contentResolver, Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
         val me = ComponentName(context, JarvisAccessibilityService::class.java).flattenToString()
         return enabled.split(':').any { it.equals(me, ignoreCase = true) }

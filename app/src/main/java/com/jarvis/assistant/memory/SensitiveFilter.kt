@@ -6,8 +6,8 @@ package com.jarvis.assistant.memory
  */
 object SensitiveFilter {
     private val WORDS = Regex(
-        """\b(password|passcode|pass word|pin|otp|one time (?:password|code)|cvv|cvc|card number|credit card|debit card|aadhaar|aadhar|""" +
-            """pan card|ssn|social security|bank account|account number|ifsc|upi pin|secret key|private key|api key|access token|login code|recovery code)\b""",
+        """(?<![\p{L}\p{N}_])(пароль|пароля|код подтверждения|код из смс|одноразовый код|номер карты|пин|пин-код|password|passcode|pass word|pin|otp|one time (?:password|code)|cvv|cvc|card number|credit card|debit card|aadhaar|aadhar|""" +
+            """pan card|ssn|social security|bank account|account number|ifsc|upi pin|secret key|private key|api key|access token|login code|recovery code)(?![\p{L}\p{N}_])""",
         RegexOption.IGNORE_CASE,
     )
     private val LONG_NUMBER = Regex("""(?:\d[ -]?){12,}""")

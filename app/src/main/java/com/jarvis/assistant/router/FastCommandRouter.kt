@@ -96,9 +96,8 @@ object FastCommandRouter {
             "время", "сколько времени", "который час", "сколько сейчас времени" -> return FastCommand.Ask(QueryKind.TIME)
             "какое сегодня число", "какая сегодня дата", "какой сегодня день" -> return FastCommand.Ask(QueryKind.DATE)
             "заряд", "заряд батареи", "сколько заряда", "сколько осталось заряда" -> return FastCommand.Ask(QueryKind.BATTERY)
-            "включи фонарик" -> return FastCommand.Flashlight(true)
-            "выключи фонарик" -> return FastCommand.Flashlight(false)
         }
+        if (t.any { it in 'а'..'я' }) RussianControl.parse(raw, t)?.let { return it }
         GuideTopic.parse(t)?.let { return it }
         val words = t.split(' ')
         if (words.size > MAX_WORDS) return null

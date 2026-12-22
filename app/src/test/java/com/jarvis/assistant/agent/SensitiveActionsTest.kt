@@ -5,6 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SensitiveActionsTest {
+    @Test fun russianConsentIsExplicitAndDoesNotExpandNavigation() {
+        assertTrue(SensitiveActions.isYes("Да!"))
+        assertFalse(SensitiveActions.isYes("Да, но подожди"))
+        assertTrue(SensitiveActions.canNavigate("Поиск", false))
+        for (label in listOf("Отправить", "Купить", "Удалить всё", "Оплатить", "Разрешить")) {
+            assertTrue(SensitiveActions.needsConfirmation(label))
+            assertFalse(SensitiveActions.canNavigate(label, false))
+        }
+        assertFalse(SensitiveActions.canNavigate("OK", false))
+    }
+
     @Test fun sendingCallingAndPayingNeedConfirmation() {
         for (label in listOf("Send", "send message", "Call", "Dial", "Post", "Reply", "Pay now", "Place order", "Delete", "  Send  ")) {
             assertTrue(label, SensitiveActions.needsConfirmation(label))
@@ -28,9 +39,9 @@ class SensitiveActionsTest {
     }
 
     @Test fun phoneControlCanSearchAndAsksBeforeSending() {
-        val prompt = PhoneAgent.staticPrompt(onPhone = false, confirmSensitive = true)
+        val prompt = PhoneAgent.staticPrompt(onPhone = false)
         assertTrue(prompt.contains("press_enter true"))
         assertTrue(prompt.contains("use ask_user to confirm the recipient"))
-        assertFalse(PhoneAgent.staticPrompt(onPhone = true, confirmSensitive = false).contains("confirm the recipient"))
+        assertTrue(PhoneAgent.staticPrompt(onPhone = true).contains("confirm the recipient"))
     }
 }

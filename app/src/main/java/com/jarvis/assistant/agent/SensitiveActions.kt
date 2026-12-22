@@ -2,18 +2,19 @@ package com.jarvis.assistant.agent
 
 /** Known navigation labels and explicit spoken affirmations for app-generated confirmation prompts. */
 object SensitiveActions {
-    const val MANUAL = "Please review and complete that action on your phone."
+    const val MANUAL = "Проверьте и завершите действие на телефоне."
     private val navigationLabels = setOf("search", "back", "home", "menu", "close", "next page", "previous page",
+        "поиск", "назад", "домой", "меню", "закрыть", "следующая страница", "предыдущая страница",
         "खोजें", "वापस", "मेन्यू")
 
     fun canNavigate(label: String, editable: Boolean): Boolean =
-        (editable && !needsConfirmation(label)) || label.trim().lowercase() in navigationLabels
+        if (editable) !needsConfirmation(label) else label.trim().lowercase() in navigationLabels
 
     private val SENSITIVE = Regex(
-        """^\s*(send|call|dial|post|tweet|publish|share|reply|pay|transfer|place order|buy now|confirm payment|delete|submit)\b""",
+        """^\s*(send|call|dial|post|tweet|publish|share|reply|pay|transfer|place order|buy now|confirm payment|delete|submit|purchase|buy|allow|confirm|remove|отправить|отправь|поделиться|позвонить|оплатить|перевести|заказать|купить|удалить|очистить|разрешить|подтвердить|опубликовать)(?![\p{L}\p{N}_])""",
         RegexOption.IGNORE_CASE,
     )
-    private val affirmative = setOf("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed",
+    private val affirmative = setOf("да", "подтверждаю", "да подтверждаю", "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "confirmed",
         "go ahead", "yes go ahead", "yeah go ahead", "do it", "send it", "ok send it", "haan", "han", "ha",
         "theek hai", "thik hai", "kar do", "bhej do", "हाँ", "हां", "ठीक है", "कर दो", "भेज दो", "हां कर दो")
 
@@ -26,7 +27,7 @@ object SensitiveActions {
 
     /** "search_edit_text", "Search YouTube", "खोजें": the field searches. */
     fun looksLikeSearch(text: String): Boolean = SEARCH.containsMatchIn(text)
-    private val SEARCH = Regex("""search|query|find|खोज""", RegexOption.IGNORE_CASE)
+    private val SEARCH = Regex("""search|query|find|поиск|найти|खोज""", RegexOption.IGNORE_CASE)
 
     /** True if tapping a control with this label sends, places or deletes something. */
     fun needsConfirmation(label: String): Boolean = label.isNotBlank() && SENSITIVE.containsMatchIn(label)

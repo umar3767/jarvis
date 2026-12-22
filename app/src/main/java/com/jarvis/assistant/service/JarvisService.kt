@@ -153,7 +153,7 @@ class JarvisService : Service() {
     @Volatile private var state = State.IDLE
     @Volatile private var cancelled = false
     private var startFailed = false
-    private val locked get() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private val locked get() = getSystemService(KeyguardManager::class.java).let { it.isKeyguardLocked || it.isDeviceLocked }
     private val privacyPrefs by lazy { getSharedPreferences("jarvis", MODE_PRIVATE) }
     private val modeChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (destroyed) return@OnSharedPreferenceChangeListener
@@ -361,7 +361,7 @@ class JarvisService : Service() {
      * so Jarvis never hears itself. While the phone is locked only [public] lines are spoken (the time, the volume,
      * "I didn't catch that"); answers that may hold private details wait for an unlock.
      */
-    private fun say(text: String, interruptible: Boolean = false, public: Boolean = false, then: () -> Unit = {}) {
+    private fun say(text: String, interruptible: Boolean = false, public: Boolean = false, local: Boolean = false, then: () -> Unit = {}) {
         if (locked && !public && text != UNLOCK_PROMPT) { main.post(then); return }
         val id = ++speechId
         val bargeIn = interruptible && settings.interruptByTalking && useOfflineAsr && !locked
@@ -373,7 +373,7 @@ class JarvisService : Service() {
             main.postDelayed({ if (!destroyed && id == speechId) { voice.muted = false; then() } }, if (bargeIn) 0L else 150L)
         }
         island { it.speaking(text) { speaker.level() } }
-        speaker.speak(text) { if (id == speechId) finishSpeech() }
+        speaker.speak(text, local) { if (id == speechId) finishSpeech() }
     }
 
     private fun finishSpeech() {
@@ -850,7 +850,9 @@ class JarvisService : Service() {
         }
         val id = idCounter.incrementAndGet()
         board.start(id, task, type)
-        val keep = !routineRequest && !locked && settings.aiMode != AiMode.OFFLINE && memoryIntent == null && fast !is FastCommand.TypeText && fast !is FastCommand.Dial && fast !is FastCommand.CallContact
+        val keep = !routineRequest && !locked && settings.aiMode != AiMode.OFFLINE && memoryIntent == null &&
+            fast !is FastCommand.TypeText && fast !is FastCommand.Dial && fast !is FastCommand.CallContact &&
+            fast !is FastCommand.Notifications && fast !is FastCommand.Chain
         if (keep) history.start(id, task, forContext = type != TaskType.INSTANT)
         if (type != TaskType.INSTANT) {
             taskId = id
@@ -887,7 +889,8 @@ class JarvisService : Service() {
                             main.post { deliver(task, id, AgentResult(false, UNLOCK_PROMPT), false, "instant") }
                             return@execute
                         }
-                        fastActions.handleMemory(memoryIntent).also {
+                        val host = hostFor(id)
+                        fastActions.handleMemory(memoryIntent, { !host.isCancelled }, host::ask).also {
                             if (memoryIntent is MemoryIntent.TeachPhrase) runCatching { phraseMap = memoryStore.phraseCorrections() }
                         }
                     } else {
@@ -904,12 +907,8 @@ class JarvisService : Service() {
                 }
                 trace.mark("acted")
                 if (outcome.irreversible) board.markIrreversible(id)
-                if (!outcome.handled) {
-                    history.step(id, "The direct command could not handle this request. Trying phone control.")
-                    // Not something Jarvis can do directly (an app it cannot find, say): the model gets it, as it always did.
-                    if (fast is FastCommand.OpenApp) failedApp = fast.query to SystemClock.elapsedRealtime()
-                    main.post { if (!isStale(id) && !destroyed) runModelTask(task, id, TaskType.PHONE) }
-                    return@execute
+                if (fast is FastCommand.OpenApp && !outcome.success && outcome.app == null) {
+                    failedApp = fast.query to SystemClock.elapsedRealtime()
                 }
                 history.step(id, outcome.message)
                 val message = learnFromRetry(outcome)
@@ -946,11 +945,7 @@ class JarvisService : Service() {
         }
     }
 
-    private fun needsUnlock(c: FastCommand) = when (c) {
-        is FastCommand.Volume, is FastCommand.Flashlight, is FastCommand.Media, is FastCommand.Ask,
-        -> false
-        else -> true
-    }
+    private fun needsUnlock(c: FastCommand) = c !is FastCommand.Ask
 
     /**
      * If the user repeats a failed "open <name>" with the correct app name, the first name was probably a mis-hearing.
@@ -1027,7 +1022,7 @@ class JarvisService : Service() {
             // Finished while the user moved on: say so when Jarvis is free, without taking over the conversation.
             tracked?.background == true -> { announceBackground(tracked.text, result0); return }
             // An instant command that ran next to a longer task: answer it briefly; the longer task is still in front.
-            tracked?.type == TaskType.INSTANT && board.foreground() != null -> { say(result0.summary, interruptible = true, public = via == "instant"); return }
+            tracked?.type == TaskType.INSTANT && board.foreground() != null -> { say(result0.summary, interruptible = true, local = via != "model", public = via == "instant" && FastCommandRouter.parse(task) is FastCommand.Ask); return }
             // The user is talking to Jarvis right now: do not talk over them. Spoken afterwards, or dropped if they say something new.
             state == State.LISTENING_COMMAND -> { heldDelivery = { deliverNow(task, id, result0, keepInHistory, via) }; return }
         }
@@ -1063,8 +1058,7 @@ class JarvisService : Service() {
         } else {
             island { it.finish(result.success, result.summary) }
             update(result.summary)
-            // Instant commands that ran while locked (time, volume, flashlight) only ever say something harmless.
-            say(result.summary, interruptible = true, public = via == "instant") {
+            say(result.summary, interruptible = true, local = via != "model", public = via == "instant" && FastCommandRouter.parse(task) is FastCommand.Ask) {
                 state = State.IDLE
                 afterReply()
             }
@@ -1198,7 +1192,7 @@ class JarvisService : Service() {
                     return@post
                 }
                 update("Asking: $question")
-                say(question) {
+                say(question, local = true) {
                     island { it.listening(if (useOfflineAsr) ({ voice.partialText }) else null, { voice.level }) }
                     val got: (String?) -> Unit = { text ->
                         if (!isCancelled) {

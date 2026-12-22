@@ -9,6 +9,9 @@ enum class RuntimeAction { DOWNLOAD, STATUS }
 
 /** Things Jarvis can do straight away, without asking a language model. */
 sealed interface FastCommand {
+    data class Chain(val steps: List<FastCommand>) : FastCommand
+    data class Notifications(val source: String?, val dismiss: Boolean) : FastCommand
+    data object NotificationAccess : FastCommand
     data class OpenApp(val query: String) : FastCommand
     data class OpenInstalledApp(val packageName: String) : FastCommand
 

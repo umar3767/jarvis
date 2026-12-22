@@ -18,6 +18,9 @@ import com.jarvis.assistant.memory.MemoryStore
 import com.jarvis.assistant.runtime.EmbeddedRuntime
 import com.jarvis.assistant.runtime.RuntimeSocketFactory
 import com.jarvis.assistant.service.JarvisService
+import com.jarvis.assistant.router.FastActionExecutor
+import com.jarvis.assistant.router.FastCommand
+import com.jarvis.assistant.router.MemoryIntentParser
 import com.jarvis.assistant.tasks.TaskControl
 import org.junit.Assert.*
 import org.junit.Before
@@ -54,13 +57,32 @@ class PrivacyBoundaryTest {
         try {
             memory.addFact("my wifi name is test", false)
             request(controller.get(), "forget my wifi name")
-            val end = System.nanoTime() + Duration.ofSeconds(3).toNanos()
-            while (memory.search("wifi").isNotEmpty() && System.nanoTime() < end) Thread.sleep(10)
+            assertTrue(memory.search("wifi").isNotEmpty())
+            val executor = FastActionExecutor(app, settings) { memory }
+            val intent = requireNotNull(MemoryIntentParser.parse("forget my wifi name"))
+            assertFalse(executor.handleMemory(intent, { true }) { "нет" }.success)
+            var unlocked = true
+            assertFalse(executor.handleMemory(intent, { unlocked }) { unlocked = false; "да" }.success)
+            assertTrue(memory.search("wifi").isNotEmpty())
+            assertTrue(executor.handleMemory(intent, { true }) { "да" }.success)
             assertTrue(memory.search("wifi").isEmpty())
             assertTrue(memory.history().isEmpty())
             assertEquals("forget my wifi name", JarvisService.lastTask)
             assertEquals(TaskControl.Cancel(null), TaskControl.parse("forget it"))
         } finally { controller.destroy() }
+    }
+
+    @Test fun controlFailsClosedWithoutNotificationAccessAndOnLock() {
+        val executor = FastActionExecutor(app, settings) { memory }
+        val result = executor.execute(FastCommand.Notifications("telegram", true)) { error("No grant") }
+        assertTrue(result.handled)
+        assertFalse(result.success)
+        val lock = shadowOf(app.getSystemService(KeyguardManager::class.java))
+        lock.setKeyguardLocked(true)
+        try {
+            assertFalse(executor.execute(FastCommand.SetAlarm(7, 0)).success)
+            assertNull(shadowOf(app).nextStartedActivity)
+        } finally { lock.setKeyguardLocked(false) }
     }
 
     @Test fun cancelledLockedRequestNeverDeletesTheFactAfterUnlock() {
@@ -96,6 +118,11 @@ class PrivacyBoundaryTest {
 
     @Test fun screenInspectionWithholdsSensitiveTrees() {
         val root = AccessibilityNodeInfo.obtain()
+        for (hint in listOf("Код подтверждения", "Пароль", "Номер карты", "OTP", "CVV", "Код 123456")) {
+            root.hintText = hint
+            assertTrue(hint, ScreenReader.containsSensitiveContent(root))
+        }
+        root.hintText = null
         root.isPassword = true
         assertTrue(ScreenReader.containsSensitiveContent(root))
         root.isPassword = false

@@ -55,8 +55,8 @@ object AssistantSection {
         }
 
         view.findViewById<MaterialSwitch>(R.id.confirmSwitch).apply {
-            isChecked = settings.confirmSensitive
-            setOnCheckedChangeListener { _, checked -> settings.confirmSensitive = checked }
+            isChecked = true
+            isEnabled = false
         }
         view.findViewById<MaterialSwitch>(R.id.shareMemorySwitch).apply {
             isChecked = settings.shareMemoryWithCloud
