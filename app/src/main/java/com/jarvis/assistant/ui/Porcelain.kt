@@ -14,6 +14,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import com.jarvis.assistant.R
 
@@ -26,11 +27,11 @@ internal val Rule = Color(0x20465042)
 
 @Composable
 internal fun Copy(value: String, size: Int = 13, color: Color = Ink, modifier: Modifier = Modifier,
-                  serif: Boolean = false, tracking: Float = 0f, medium: Boolean = false) {
+                  serif: Boolean = false, tracking: Float = 0f, medium: Boolean = false, align: TextAlign = TextAlign.Start) {
     BasicText(value, modifier, style = TextStyle(color, size.sp,
         fontFamily = if (serif) FontFamily.Serif else FontFamily.SansSerif,
         fontWeight = if (medium) FontWeight.Medium else FontWeight.Normal,
-        letterSpacing = tracking.em, lineHeight = (size * if (serif) 1.04f else 1.5f).sp))
+        textAlign = align, letterSpacing = tracking.em, lineHeight = (size * if (serif) 1.04f else 1.5f).sp))
 }
 
 @Composable
@@ -68,7 +69,7 @@ internal fun Entry(label: String, detail: String = "", action: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = action)
         .heightIn(min = 50.dp).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Copy(label, modifier = Modifier.weight(1f))
-        if (detail.isNotEmpty()) Copy(detail, 12, Muted, Modifier.weight(.9f, fill = false))
+        if (detail.isNotEmpty()) Copy(detail, 12, Muted, Modifier.weight(.9f).padding(start = 14.dp), align = TextAlign.End)
     }
     RuleLine()
 }

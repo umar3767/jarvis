@@ -13,7 +13,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
@@ -193,8 +196,11 @@ class HomeFragment : Fragment() {
     @Composable private fun Sheet(listening: Boolean, working: Boolean) {
         val close = { panel = false; menu = false }
         Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().clickable(onClick = close).padding(14.dp), contentAlignment = Alignment.BottomCenter) {
-                Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().background(Paper, RoundedCornerShape(30.dp))
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            SideEffect { window?.setDimAmount(0f) }
+            Box(Modifier.fillMaxSize().background(Color(0x44222222)), contentAlignment = Alignment.BottomCenter) {
+                Spacer(Modifier.matchParentSize().clickable(onClickLabel = "Закрыть", onClick = close))
+                Column(Modifier.padding(14.dp).widthIn(max = 520.dp).fillMaxWidth().background(Paper, RoundedCornerShape(30.dp))
                     .verticalScroll(rememberScrollState()).padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Wave(Modifier.size(64.dp))

@@ -147,13 +147,19 @@ class SettingsFragment : Fragment() {
             key(indexVersion) {
                 Column(Modifier.fillMaxWidth()) {
                     Copy("Настройки", 29, tracking = -.05f, medium = true)
+                    Copy("Ваш ассистент, ваши правила.", 12, Muted, Modifier.padding(top = 10.dp))
                     fun models() { (activity as MainActivity).goTo(R.id.nav_models) }
                     SectionLabel("АССИСТЕНТ")
-                    Entry("Голос", settings.voiceEngine) { details(ui.voiceTitle) }
+                    val voice = when (val id = settings.voiceEngine) {
+                        "system" -> "Системный"
+                        "kokoro" -> "Kokoro"
+                        else -> CLOUD_VOICES.firstOrNull { it.id == id }?.name ?: id
+                    }
+                    Entry("Голос", voice) { details(ui.voiceTitle) }
                     Entry("Активация", if (settings.wakeWordEnabled) "Голос" else "Вручную") { details(ui.activationTitle) }
                     SectionLabel("ИНТЕЛЛЕКТ")
                     Entry("Провайдер", settings.primary()?.name ?: "Выбрать") { models() }
-                    Entry("API-ключ", "Модели") { models() }
+                    Entry("API-ключ", if (settings.primary()?.apiKey.isNullOrBlank()) "Подключить" else "Изменить") { models() }
                     SectionLabel("ПРИВАТНОСТЬ")
                     var rememberTasks by remember { mutableStateOf(settings.rememberTasks) }
                     Row(Modifier.fillMaxWidth().toggleable(rememberTasks, role = Role.Switch) {
@@ -169,8 +175,6 @@ class SettingsFragment : Fragment() {
                     RuleLine()
                     Entry("Управление памятью", "Открыть") { startActivity(Intent(activity, MemoryActivity::class.java)) }
                     Entry("Разрешения", "Посмотреть") { details(ui.permissionsTitle) }
-                    Entry("О вас и поведении", "Изменить") { details(ui.profileTitle) }
-                    Entry("Пройти настройку заново") { ui.rerunSetup.performClick() }
                 }
             }
         }
