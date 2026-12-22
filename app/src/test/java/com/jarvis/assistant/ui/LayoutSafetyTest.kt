@@ -37,7 +37,7 @@ class LayoutSafetyTest {
     }
 
     @Test
-    fun mainScreenKeepsBottomBarAboveNavigationButtons() {
+    fun mainScreenKeepsComposerAboveNavigationButtons() {
         ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE).edit().clear().commit()
         Settings(ctx).onboarded = true
         ActivityScenario.launch(MainActivity::class.java).use { s ->
@@ -47,7 +47,7 @@ class LayoutSafetyTest {
                 ViewCompat.dispatchApplyWindowInsets(root, WindowInsetsCompat.Builder()
                     .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 96, 0, 132)).build())
                 assertEquals("whole screen lifted above the navigation buttons", 132, root.paddingBottom)
-                assertEquals("bottom bar not padded twice", 0, nav.paddingBottom)
+                assertEquals("top bar not padded twice", 0, nav.paddingBottom)
             }
         }
     }

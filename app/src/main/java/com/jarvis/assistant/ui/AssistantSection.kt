@@ -75,10 +75,6 @@ object AssistantSection {
             context.startActivity(Intent(context, MemoryActivity::class.java))
         }
 
-        view.findViewById<MaterialSwitch>(R.id.rememberTasksSwitch).apply {
-            isChecked = settings.rememberTasks
-            setOnCheckedChangeListener { _, checked -> settings.rememberTasks = checked }
-        }
         view.findViewById<MaterialSwitch>(R.id.embeddedSwitch).apply {
             isChecked = settings.embeddedRuntimeEnabled
             setOnCheckedChangeListener { _, checked -> settings.embeddedRuntimeEnabled = checked }

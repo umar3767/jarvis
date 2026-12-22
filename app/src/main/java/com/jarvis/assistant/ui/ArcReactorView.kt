@@ -1,79 +1,78 @@
 package com.jarvis.assistant.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
+import android.os.PowerManager
 import android.util.AttributeSet
 import android.view.View
+import android.view.animation.PathInterpolator
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.sin
 
-/**
- * Status orb: a plain disc that breathes when ready, sends out rings while listening and has a
- * thin spinning arc while working.
- */
-class ArcReactorView @JvmOverloads constructor(
-    context: Context,
-    attrs: AttributeSet? = null,
-) : View(context, attrs) {
-
+/** GALLERY, design/reference.html art(2), in its original 200 × 200 coordinate system. */
+class ArcReactorView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
     enum class Mode { OFF, IDLE, LISTENING, WORKING }
-
-    var mode: Mode = Mode.OFF
-        set(value) { field = value; invalidate() }
-
-    /** Disable for screenshots/tests so a single static frame is drawn. */
+    var mode = Mode.OFF
+        set(value) { if (field != value) { field = value; updateMotion() } }
     var animate = true
+        set(value) { field = value; updateMotion() }
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val arc = RectF()
-    private val startTime = System.currentTimeMillis()
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val t = if (animate) (System.currentTimeMillis() - startTime) / 1000f else 0.4f
-        val cx = width / 2f
-        val cy = height / 2f
-        val r = min(width, height) / 2f
-        val core = r * 0.5f
-
-        val color = when (mode) {
-            Mode.OFF -> Color.rgb(58, 58, 62)
-            Mode.WORKING -> Color.rgb(217, 164, 74)
-            else -> Color.rgb(242, 242, 242)
-        }
-
-        when (mode) {
-            Mode.LISTENING -> {
-                // Two rings expanding outwards and fading.
-                ring.strokeWidth = r * 0.02f
-                for (i in 0 until 2) {
-                    val p = ((t * 0.8f + i * 0.5f) % 1f)
-                    ring.color = withAlpha(color, (110 * (1 - p)).toInt())
-                    canvas.drawCircle(cx, cy, core + (r * 0.95f - core) * p, ring)
-                }
-            }
-            Mode.WORKING -> {
-                ring.strokeWidth = r * 0.03f
-                ring.color = withAlpha(color, 40)
-                val ar = core + r * 0.18f
-                canvas.drawCircle(cx, cy, ar, ring)
-                ring.color = color
-                arc.set(cx - ar, cy - ar, cx + ar, cy + ar)
-                canvas.drawArc(arc, t * 240f, 80f, false, ring)
-            }
-            else -> {}
-        }
-
-        val breathe = if (mode == Mode.IDLE) 1f + 0.03f * sin(t * 1.6f) else 1f
-        fill.color = color
-        canvas.drawCircle(cx, cy, core * breathe, fill)
-
-        if (animate && mode != Mode.OFF && isAttachedToWindow) postInvalidateOnAnimation()
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private val pulse = ValueAnimator.ofFloat(1f, 1.055f).apply {
+        duration = 1100
+        repeatCount = ValueAnimator.INFINITE
+        repeatMode = ValueAnimator.REVERSE
+        interpolator = PathInterpolator(.42f, 0f, .58f, 1f)
+        addUpdateListener { invalidate() }
     }
 
-    private fun withAlpha(c: Int, a: Int) = Color.argb(a.coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        updateMotion(isVisible)
+    }
+
+    override fun onDetachedFromWindow() {
+        pulse.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    private fun updateMotion(visible: Boolean = isShown && windowVisibility == VISIBLE) {
+        val active = mode == Mode.LISTENING || mode == Mode.WORKING
+        val play = visible && active && animate && ValueAnimator.areAnimatorsEnabled() &&
+            !context.getSystemService(PowerManager::class.java).isPowerSaveMode
+        if (play && !pulse.isStarted) pulse.start()
+        if (!play) pulse.cancel()
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val zoom = if (pulse.isStarted) pulse.animatedValue as Float else 1f
+        val scale = min(width, height) * zoom / 200f
+        canvas.save()
+        canvas.translate(width / 2f, height / 2f)
+        canvas.scale(scale, scale)
+        canvas.translate(-100f, -100f)
+        stroke.strokeWidth = 1.3f
+        for (j in heights.indices) {
+            stroke.color = if (j % 5 == 0) 0xff79886d.toInt() else 0xff292e28.toInt()
+            val x = 13f + j * 4.6f
+            canvas.drawLine(x, 100 - heights[j], x, 100 + heights[j], stroke)
+        }
+        stroke.strokeWidth = 1f
+        stroke.color = 0xff999999.toInt()
+        canvas.drawLines(marks, stroke)
+        canvas.restore()
+    }
+
+    private companion object {
+        val heights = FloatArray(39) { j ->
+            val d = (j - 19) / 10.0
+            (3 + 58 * exp(-d * d) * abs(sin(j * .62))).toFloat()
+        }
+        val marks = floatArrayOf(10f,25f,18f,25f,14f,21f,14f,29f,182f,175f,190f,175f,186f,171f,186f,179f)
+    }
 }

@@ -1,13 +1,18 @@
 package com.jarvis.assistant.memory
 
 import android.os.Bundle
-import android.view.View
-import android.view.ViewGroup
-import android.widget.BaseAdapter
+import android.content.Intent
 import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ListView
-import android.widget.TextView
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import com.jarvis.assistant.ui.*
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -23,72 +28,56 @@ import java.util.concurrent.Executors
 class MemoryActivity : AppCompatActivity() {
     private val historyOnly by lazy { intent.getBooleanExtra(EXTRA_HISTORY, false) }
     private lateinit var store: MemoryStore
-    private lateinit var list: ListView
-    private lateinit var empty: TextView
-    private var items: List<MemoryStore.Item> = emptyList()
+    private var records by mutableStateOf<List<MemoryStore.Item>?>(null)
+    internal val loaded get() = records != null
     private val io = Executors.newSingleThreadExecutor()
-
-    private val adapter = object : BaseAdapter() {
-        override fun getCount() = items.size
-        override fun getItem(position: Int) = items[position]
-        override fun getItemId(position: Int) = items[position].id
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val item = items[position]
-            val row = (convertView as? LinearLayout) ?: LinearLayout(this@MemoryActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(4), dp(12), dp(4), dp(12))
-                addView(TextView(context).apply { setTextColor(color(R.color.text)); textSize = 16f })
-                addView(TextView(context).apply { setTextColor(color(R.color.text_dim)); textSize = 12f })
-            }
-            (row.getChildAt(0) as TextView).text = MemoryLabels.title(this@MemoryActivity, item)
-            (row.getChildAt(1) as TextView).text = MemoryLabels.detail(this@MemoryActivity, item)
-            return row
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = MemoryStore.get(this)
+        val content = ComposeView(this)
+        setContentView(content)
+        content.padForSystemBars()
+        content.setContent { Journal() }
+    }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(color(R.color.bg))
-            setPadding(dp(18), dp(24), dp(18), dp(12))
+    @OptIn(ExperimentalFoundationApi::class)
+    @Composable private fun Journal() {
+        val rows = records.orEmpty()
+        Column(Modifier.fillMaxSize().background(Paper), horizontalAlignment = Alignment.CenterHorizontally) {
+            Masthead(false, { finish() }) {
+                startActivity(Intent(this@MemoryActivity, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_TAB, R.id.nav_settings).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                finish()
+            }
+            LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(horizontal = 23.dp, vertical = 22.dp)) {
+                item {
+                    Copy(if (historyOnly) "История" else "Память", 29, tracking = -.05f, medium = true)
+                    Spacer(Modifier.height(10.dp))
+                    Copy(if (historyOnly) "Откройте задачу, чтобы увидеть её шаги. Удерживайте запись для удаления."
+                        else "Заметки и названия приложений хранятся на этом устройстве. Нажмите для изменения, удерживайте для удаления.", 12, Muted)
+                    Spacer(Modifier.height(24.dp))
+                    RuleLine()
+                    if (records != null && rows.isEmpty()) {
+                        Copy(if (historyOnly) "Здесь появятся выполненные задачи." else "Пока нет сохранённых записей.",
+                            color = Muted, modifier = Modifier.padding(vertical = 24.dp))
+                    }
+                }
+                items(rows, key = { "${it.kind}:${it.id}" }) { record ->
+                    Column(Modifier.fillMaxWidth().combinedClickable(onClick = { edit(record) },
+                        onLongClick = { confirmDelete(record) }).padding(vertical = 15.dp)) {
+                        Copy(MemoryLabels.title(this@MemoryActivity, record), 15)
+                        Copy(MemoryLabels.detail(this@MemoryActivity, record), 12, Muted)
+                    }
+                    RuleLine()
+                }
+                if (rows.isNotEmpty()) item {
+                    Copy(if (historyOnly) "Очистить историю" else "Удалить всё", 13, Color(0xffa43d31),
+                        Modifier.fillMaxWidth().clickable { confirmClear() }.padding(vertical = 16.dp))
+                }
+            }
         }
-        root.addView(TextView(this).apply {
-            text = getString(if (historyOnly) R.string.task_history else R.string.memories)
-            textSize = 28f
-            setTextColor(color(R.color.text))
-        })
-        root.addView(TextView(this).apply {
-            text = getString(if (historyOnly) R.string.history_intro else R.string.memories_intro)
-            textSize = 13f
-            setTextColor(color(R.color.text_dim))
-            setPadding(0, dp(6), 0, dp(12))
-        })
-        empty = TextView(this).apply {
-            text = getString(if (historyOnly) R.string.history_empty else R.string.memories_empty)
-            setTextColor(color(R.color.text_dim))
-            visibility = View.GONE
-        }
-        root.addView(empty)
-        list = ListView(this).apply {
-            adapter = this@MemoryActivity.adapter
-            divider = null
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        root.addView(list)
-        root.addView(TextView(this).apply {
-            text = getString(if (historyOnly) R.string.clear_history else R.string.delete_everything)
-            setTextColor(color(R.color.danger))
-            setPadding(0, dp(12), 0, dp(12))
-            setOnClickListener { confirmClear() }
-        })
-        setContentView(root)
-        root.padForSystemBars()
-
-        list.setOnItemClickListener { _, _, position, _ -> edit(items[position]) }
-        list.setOnItemLongClickListener { _, _, position, _ -> confirmDelete(items[position]); true }
     }
 
     override fun onResume() {
@@ -111,9 +100,7 @@ class MemoryActivity : AppCompatActivity() {
                     Toast.makeText(this, R.string.load_failed, Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
-                items = loaded
-                adapter.notifyDataSetChanged()
-                empty.visibility = if (loaded.isEmpty()) View.VISIBLE else View.GONE
+                records = loaded
             }
         }
     }
@@ -169,7 +156,4 @@ class MemoryActivity : AppCompatActivity() {
     }
 
     companion object { const val EXTRA_HISTORY = "task_history" }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun color(id: Int) = ContextCompat.getColor(this, id)
 }

@@ -8,11 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -216,30 +213,27 @@ class FloatingBubble(private val service: AccessibilityService) {
             val cx = width / 2f
             val cy = height / 2f
             val full = min(width, height) / 2f
-            val listening = mode == Phase.LISTENING
+            val listening = mode == Phase.LISTENING && android.animation.ValueAnimator.areAnimatorsEnabled()
             val t = (SystemClock.uptimeMillis() - start) / 1000f
             val pulse = if (listening) (sin(t * 5f) + 1f) / 2f else 0f
             val r = full * (0.72f + 0.05f * pulse)
             val off = mode == Phase.OFF
 
-            // Shadow, so it stands out on light and dark wallpapers alike.
-            paint.shader = RadialGradient(cx, cy + r * 0.12f, r * 1.3f, intArrayOf(0x55000000, 0x00000000), floatArrayOf(0.6f, 1f), Shader.TileMode.CLAMP)
-            canvas.drawCircle(cx, cy + r * 0.12f, r * 1.3f, paint)
-
-            // The sphere: violet top-left to blue bottom-right.
-            val a = if (off) Color.rgb(150, 150, 158) else Color.rgb(214, 150, 255)
-            val b = if (off) Color.rgb(84, 84, 92) else Color.rgb(78, 108, 255)
-            paint.shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, a, b, Shader.TileMode.CLAMP)
+            paint.color = if (off) 0xffd5d1c5.toInt() else 0xfff7f4ed.toInt()
             canvas.drawCircle(cx, cy, r, paint)
-
-            // Gloss highlight.
-            paint.shader = RadialGradient(cx - r * 0.35f, cy - r * 0.4f, r * 0.7f, intArrayOf(0x99FFFFFF.toInt(), 0x00FFFFFF), null, Shader.TileMode.CLAMP)
-            canvas.drawCircle(cx, cy, r, paint)
-            paint.shader = null
+            halo.strokeWidth = full * .04f
+            halo.color = 0xff7b896b.toInt()
+            canvas.drawCircle(cx, cy, r, halo)
+            halo.color = 0xff292e29.toInt()
+            for (i in -4..4) {
+                val x = cx + i * r * .15f
+                val h = r * (.12f + .32f * kotlin.math.abs(sin(i * 1.3f)))
+                canvas.drawLine(x, cy - h, x, cy + h, halo)
+            }
 
             if (listening) {
                 halo.strokeWidth = full * 0.06f
-                halo.color = Color.argb((140 * (1f - pulse)).toInt() + 60, 170, 160, 255)
+                halo.color = Color.argb((140 * (1f - pulse)).toInt() + 60, 123, 137, 107)
                 canvas.drawCircle(cx, cy, r + full * (0.08f + 0.12f * pulse), halo)
                 postInvalidateOnAnimation()
             }

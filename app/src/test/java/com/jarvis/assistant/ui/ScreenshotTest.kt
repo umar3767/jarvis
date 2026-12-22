@@ -16,6 +16,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.jarvis.assistant.ModelProfile
 import com.jarvis.assistant.R
 import com.jarvis.assistant.Settings
+import com.jarvis.assistant.memory.MemoryActivity
+import com.jarvis.assistant.memory.MemoryStore
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,6 +57,62 @@ class ScreenshotTest {
                     ShadowLooper.idleMainLooper()
                     a.findViewById<ArcReactorView?>(R.id.reactor)?.animate = false
                     capturePage(a, name)
+                }
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
+    fun narrowHome() {
+        withModels()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { capturePage(it, "home_narrow") }
+        }
+    }
+
+    @Test
+    fun compactPanel() {
+        withModels()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { a ->
+                a.supportFragmentManager.executePendingTransactions()
+                (a.supportFragmentManager.findFragmentById(R.id.pages) as HomeFragment).openPanel()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(150))
+                val dialog = requireNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
+                check(dialog.isShowing)
+                val decor = dialog.window!!.decorView
+                val metrics = a.resources.displayMetrics
+                val w = metrics.widthPixels
+                val h = metrics.heightPixels
+                decor.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+                decor.layout(0, 0, w, h)
+                val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(image)
+                a.window.decorView.draw(canvas)
+                decor.draw(canvas)
+                write(image, "panel.png")
+            }
+        }
+    }
+
+    @Test
+    fun journals() {
+        val store = MemoryStore.get(ctx)
+        store.addFact("Предпочитаю краткие ответы", false)
+        store.addTask("Открыть календарь", true)
+        for (history in listOf(false, true)) {
+            val intent = Intent(ctx, MemoryActivity::class.java).putExtra(MemoryActivity.EXTRA_HISTORY, history)
+            ActivityScenario.launch<MemoryActivity>(intent).use { scenario ->
+                scenario.onActivity { a ->
+                    val deadline = System.nanoTime() + 3_000_000_000L
+                    while (!a.loaded && System.nanoTime() < deadline) {
+                        ShadowLooper.idleMainLooper()
+                        Thread.sleep(10)
+                    }
+                    check(a.loaded)
+                    capturePage(a, if (history) "history" else "memory")
                 }
             }
         }
@@ -122,7 +180,7 @@ class ScreenshotTest {
 
     /** Draws the whole page, expanding scroll views so off-screen content is included, then slices it per screen. */
     private fun capturePage(activity: Activity, name: String) {
-        ShadowLooper.idleMainLooper()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(80))
         val root = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
         val w = activity.resources.displayMetrics.widthPixels
         val screenH = activity.resources.displayMetrics.heightPixels

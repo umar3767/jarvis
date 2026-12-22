@@ -1,6 +1,12 @@
 package com.jarvis.assistant.ui
 
 import com.jarvis.assistant.isLite
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.annotation.StringRes
 import android.content.Intent
 import android.net.Uri
@@ -30,7 +36,7 @@ class OnboardingActivity : AppCompatActivity() {
     private lateinit var ui: ActivityOnboardingBinding
     private lateinit var settings: Settings
     private val steps = Step.entries.filterNot { isLite && (it == Step.PHONE_CONTROL || it == Step.BACKGROUND) }
-    private var step = Step.WELCOME
+    private var step by mutableStateOf(Step.WELCOME)
     private var refreshDownloads: (() -> Unit)? = null
     private val onDownload: () -> Unit = { refreshDownloads?.invoke(); render() }
     private var autoAdvance: Runnable? = null
@@ -44,6 +50,19 @@ class OnboardingActivity : AppCompatActivity() {
         ui.root.padForSystemBars()
         settings = Settings(this)
         step = savedInstanceState?.getString("step")?.let { Step.valueOf(it) } ?: Step.WELCOME
+        ui.heading.setContent {
+            val index = steps.indexOf(step)
+            Column {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Copy("jarvis.", 27, serif = true, tracking = -.05f)
+                    Copy(if (index == 0) "НАСТРОЙКА" else "$index / ${steps.lastIndex}", 11, Muted, tracking = .1f)
+                }
+                Box(Modifier.fillMaxWidth().height(2.dp).background(Rule)) {
+                    Spacer(Modifier.fillMaxWidth(index.toFloat() / steps.lastIndex).height(2.dp).background(Sage))
+                }
+            }
+        }
         ui.primaryButton.setOnClickListener { primaryAction() }
         ui.skipButton.setOnClickListener { next() }
     }
@@ -80,11 +99,8 @@ class OnboardingActivity : AppCompatActivity() {
     }
 
     private fun render() {
-        val total = steps.size - 1
-        ui.stepProgress.setProgressCompat(steps.indexOf(step) * 100 / total, true)
-        ui.stepCount.text = if (step == Step.WELCOME) "" else "${steps.indexOf(step)} / $total"
         ui.reactor.visibility = if (step == Step.WELCOME || step == Step.DONE) View.VISIBLE else View.GONE
-        ui.reactor.mode = if (step == Step.DONE) ArcReactorView.Mode.LISTENING else ArcReactorView.Mode.IDLE
+        ui.reactor.mode = ArcReactorView.Mode.IDLE
         ui.stepIcon.visibility = if (ui.reactor.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         ui.stepExtra.removeAllViews()
         refreshDownloads = null

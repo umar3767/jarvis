@@ -1,134 +1,234 @@
 package com.jarvis.assistant.ui
 
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.os.Bundle
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
+import android.view.*
 import android.widget.Toast
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.fragment.app.Fragment
 import com.jarvis.assistant.CrashReporter
 import com.jarvis.assistant.R
 import com.jarvis.assistant.Settings
 import com.jarvis.assistant.memory.MemoryActivity
-import com.jarvis.assistant.databinding.FragmentHomeBinding
 import com.jarvis.assistant.service.JarvisService
 import com.jarvis.assistant.service.JarvisService.Companion.Phase
 
 class HomeFragment : Fragment() {
-
-    private var _ui: FragmentHomeBinding? = null
-    private val ui get() = _ui!!
+    private var phase by mutableStateOf(Phase.OFF)
+    private var status by mutableStateOf("")
+    private var result by mutableStateOf<String?>(null)
+    private var report by mutableStateOf<String?>(null)
+    private var needsSetup by mutableStateOf(false)
+    private var menu by mutableStateOf(false)
+    private var panel by mutableStateOf(false)
     private lateinit var settings: Settings
 
+    internal fun openPanel() { panel = true }
+    fun openMenu() { menu = true }
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
-        _ui = FragmentHomeBinding.inflate(inflater, container, false)
         settings = Settings(requireContext())
-        ui.powerButton.setOnClickListener {
-            if (JarvisService.running) JarvisService.stop(requireContext()) else startJarvis()
-            ui.root.postDelayed({ if (_ui != null) refresh() }, 400)
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent { Home() }
         }
-        ui.abortButton.setOnClickListener { if (JarvisService.running) startJarvis(JarvisService.ACTION_STOP_TASK) }
-        ui.talkButton.setOnClickListener { startJarvis(JarvisService.ACTION_LISTEN) }
-        ui.routinesButton.setOnClickListener { startActivity(Intent(requireContext(), RoutinesActivity::class.java)) }
-        ui.historyButton.setOnClickListener {
-            startActivity(Intent(requireContext(), MemoryActivity::class.java).putExtra(MemoryActivity.EXTRA_HISTORY, true))
-        }
-        ui.sendButton.setOnClickListener { runTypedCommand() }
-        ui.commandInput.setOnEditorActionListener { _, id, _ ->
-            if (id == EditorInfo.IME_ACTION_SEND) { runTypedCommand(); true } else false
-        }
-        ui.crashShare.setOnClickListener {
-            val report = CrashReporter.pending(requireContext()) ?: return@setOnClickListener
-            startActivity(android.content.Intent.createChooser(
-                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(android.content.Intent.EXTRA_SUBJECT, "Jarvis crash report")
-                    .putExtra(android.content.Intent.EXTRA_TEXT, report),
-                getString(R.string.crash_share_title),
-            ))
-            CrashReporter.dismiss(requireContext())
-            refresh()
-        }
-        ui.crashDismiss.setOnClickListener { CrashReporter.dismiss(requireContext()); refresh() }
-        ui.modelPill.setOnClickListener { (activity as? MainActivity)?.goTo(R.id.nav_models) }
-        ui.setupBanner.setOnClickListener {
-            val needsModel = settings.primary() == null
-            val needsPermissions = Setup.remaining(requireContext()).any { it.required }
-            (activity as? MainActivity)?.goTo(if (needsModel && !needsPermissions) R.id.nav_models else R.id.nav_settings)
-        }
-        return ui.root
     }
 
     override fun onResume() {
         super.onResume()
-        if (_ui == null) return
-        ui.reactor.animate = true
-        JarvisService.statusListener = { if (_ui != null) refresh() }
+        report = CrashReporter.pending(requireContext())
+        needsSetup = Setup.remaining(requireContext()).any { it.required } || settings.primary() == null
+        JarvisService.statusListener = { refresh() }
         refresh()
     }
 
-    override fun onPause() {
-        super.onPause()
-        JarvisService.statusListener = null
-    }
-
-    override fun onDestroyView() {
-        super.onDestroyView()
-        _ui = null
-    }
-
     private fun refresh() {
-        val ctx = requireContext()
-        ui.wakeExample.text = getString(R.string.wake_example, settings.wakePromptPhrase)
-        val running = JarvisService.running
-        val phase = if (running) JarvisService.phase else Phase.OFF
-        ui.reactor.mode = when (phase) {
-            Phase.OFF -> ArcReactorView.Mode.OFF
-            Phase.IDLE -> ArcReactorView.Mode.IDLE
-            Phase.LISTENING -> ArcReactorView.Mode.LISTENING
-            Phase.WORKING -> ArcReactorView.Mode.WORKING
-        }
-        ui.statusLabel.text = when (phase) {
-            Phase.OFF -> getString(R.string.phase_off)
-            Phase.IDLE -> getString(R.string.phase_ready)
-            Phase.LISTENING -> getString(R.string.phase_listening)
-            Phase.WORKING -> getString(R.string.phase_working)
-        }
-        ui.statusText.text = if (running) JarvisService.status else getString(R.string.home_off_status)
-        val last = JarvisService.lastResult
-        ui.lastResult.visibility = if (last != null && phase != Phase.WORKING) View.VISIBLE else View.GONE
-        ui.lastResult.text = getString(R.string.last_task, last)
-        ui.abortButton.visibility = if (phase == Phase.WORKING) View.VISIBLE else View.GONE
-
-        ui.powerButton.text = getString(if (running) R.string.turn_off else R.string.turn_on)
-        // Primary button when off; quiet outlined button when on.
-        ui.powerButton.backgroundTintList = ColorStateList.valueOf(ctx.color(if (running) R.color.surface_high else R.color.accent))
-        val fg = ctx.color(if (running) R.color.text else R.color.on_accent)
-        ui.powerButton.setTextColor(fg)
-        ui.powerButton.iconTint = ColorStateList.valueOf(fg)
-
-        ui.crashCard.visibility = if (CrashReporter.pending(ctx) != null) View.VISIBLE else View.GONE
-
-        val primary = settings.primary()
-        ui.modelPill.text = primary?.name ?: getString(R.string.add_a_model)
-
-        val missing = Setup.remaining(ctx).filter { it.required }.map { getString(it.title).lowercase() } +
-            (if (primary == null) listOf(getString(R.string.setup_needs_model)) else emptyList())
-        ui.setupBanner.visibility = if (missing.isEmpty()) View.GONE else View.VISIBLE
-        ui.setupBannerText.text = getString(R.string.setup_banner, missing.joinToString(", "))
+        phase = if (JarvisService.running) JarvisService.phase else Phase.OFF
+        status = if (phase == Phase.OFF) "" else JarvisService.status
+        result = JarvisService.lastResult
     }
 
-    private fun runTypedCommand() {
-        val task = ui.commandInput.text.toString().trim()
-        if (task.isEmpty()) return
-        // Get out of the way so the agent can use the phone.
-        if (startJarvis(JarvisService.ACTION_RUN, task)) {
-            ui.commandInput.setText("")
-            requireActivity().moveTaskToBack(true)
+    override fun onPause() {
+        JarvisService.statusListener = null
+        super.onPause()
+    }
+
+    private fun navigate(tab: Int) {
+        menu = false
+        (activity as? MainActivity)?.goTo(tab)
+    }
+
+    private fun memory(history: Boolean) {
+        menu = false
+        startActivity(Intent(requireContext(), MemoryActivity::class.java).putExtra(MemoryActivity.EXTRA_HISTORY, history))
+    }
+
+    private fun togglePower() {
+        if (JarvisService.running) JarvisService.stop(requireContext()) else startJarvis()
+        view?.postDelayed({ refresh() }, 400)
+        menu = false
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable private fun Home() {
+        var input by rememberSaveable { mutableStateOf("") }
+        val listening = phase == Phase.LISTENING
+        val working = phase == Phase.WORKING
+        val submit = {
+            if (input.isNotBlank() && startJarvis(JarvisService.ACTION_RUN, input.trim())) {
+                input = ""
+                requireActivity().moveTaskToBack(true)
+            }
+        }
+        Box(Modifier.fillMaxSize().background(Paper), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 580.dp).fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = 23.dp, vertical = 14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Spacer(Modifier.height(0.dp))
+                if (report != null) {
+                    Entry(stringResource(R.string.crash_share), "Отчёт о сбое") {
+                        val share = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, "Jarvis crash report").putExtra(Intent.EXTRA_TEXT, report)
+                        startActivity(Intent.createChooser(share, getString(R.string.crash_share_title)))
+                        dismissReport()
+                    }
+                    Entry(stringResource(R.string.dismiss)) { dismissReport() }
+                }
+                Hero(listening, working)
+                Column {
+                    if (!working) result?.let {
+                        Copy(it, modifier = Modifier.fillMaxWidth().heightIn(max = 112.dp)
+                            .background(Surface, RoundedCornerShape(18.dp)).verticalScroll(rememberScrollState()).padding(14.dp))
+                    }
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Quick("Вызов", ::openPanel)
+                        Quick("Память") { memory(false) }
+                        Quick("Сообщения") {
+                            try {
+                                startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                Toast.makeText(requireContext(), "Приложение сообщений недоступно", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    val shape = RoundedCornerShape(28.dp)
+                    Row(Modifier.fillMaxWidth().shadow(3.dp, shape, spotColor = Rule, ambientColor = Rule)
+                        .background(Surface, shape).border(1.dp, Rule, shape).padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        BasicTextField(input, { input = it }, Modifier.weight(1f).heightIn(min = 48.dp),
+                            textStyle = TextStyle(Ink, 13.sp), cursorBrush = SolidColor(Ink), singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submit() }),
+                            decorationBox = { field ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (input.isEmpty()) Copy("Спросите что-нибудь", color = Muted)
+                                    field()
+                                }
+                            })
+                        when {
+                            input.isNotBlank() -> Glyph(R.drawable.p_send, "Отправить", submit, Ink)
+                            listening || working -> Glyph(R.drawable.p_close, "Остановить", { stopTask() }, Sage)
+                            else -> Glyph(R.drawable.p_mic, "Голосовая активация", { startJarvis(JarvisService.ACTION_LISTEN) }, Ink)
+                        }
+                    }
+                }
+            }
+        }
+        if (panel || menu) Sheet(listening, working)
+    }
+
+    @Composable private fun Hero(listening: Boolean, working: Boolean) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically)) {
+            val label = when {
+                listening -> "МИКРОФОН ВКЛЮЧЁН"
+                working -> "В РАБОТЕ"
+                needsSetup -> "ЗАВЕРШИТЬ НАСТРОЙКУ"
+                else -> "ГОТОВ К ДИАЛОГУ"
+            }
+            Copy(label, 10, Muted, Modifier.clickable {
+                if (needsSetup) navigate(if (settings.primary() == null) R.id.nav_models else R.id.nav_settings)
+                else openMenu()
+            }, tracking = .13f, medium = true)
+            Wave(Modifier.size(202.dp).align(Alignment.CenterHorizontally)
+                .clickable(onClickLabel = "Вызов", onClick = ::openPanel))
+            Column {
+                Copy(if (listening) "Слушаю…" else if (working) "Выполняю…" else "Добрый день.",
+                    42, serif = true, tracking = -.05f)
+                Spacer(Modifier.height(8.dp))
+                Copy(status.ifBlank { "Ваше время — только ваше." }, color = Muted)
+            }
         }
     }
+
+    @Composable private fun Wave(modifier: Modifier) {
+        AndroidView(factory = { ArcReactorView(it) }, modifier = modifier,
+            update = { it.mode = ArcReactorView.Mode.valueOf(phase.name) })
+    }
+
+    @Composable private fun Quick(text: String, click: () -> Unit) {
+        Box(Modifier.clickable(onClick = click).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+            Copy(text, 12, modifier = Modifier.border(1.dp, Rule, RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 9.dp))
+        }
+    }
+
+    @Composable private fun Sheet(listening: Boolean, working: Boolean) {
+        val close = { panel = false; menu = false }
+        Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().clickable(onClick = close).padding(14.dp), contentAlignment = Alignment.BottomCenter) {
+                Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().background(Paper, RoundedCornerShape(30.dp))
+                    .verticalScroll(rememberScrollState()).padding(20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Wave(Modifier.size(64.dp))
+                        Copy("Jarvis", 16, modifier = Modifier.weight(1f).padding(start = 14.dp), medium = true)
+                        Glyph(R.drawable.p_close, "Закрыть", close)
+                    }
+                    if (menu) {
+                        Entry(if (phase == Phase.OFF) "Включить Jarvis" else "Выключить Jarvis", settings.wakePromptPhrase) { togglePower() }
+                        Entry("Модели", settings.primary()?.name.orEmpty()) { navigate(R.id.nav_models) }
+                        Entry("История") { memory(true) }
+                        Entry("Сценарии") { close(); startActivity(Intent(requireContext(), RoutinesActivity::class.java)) }
+                        Entry("Настройки") { navigate(R.id.nav_settings) }
+                    } else {
+                        Copy(if (listening) "Слушаю вас." else if (working) "Выполняю…" else "Чем помочь?", 20,
+                            modifier = Modifier.padding(vertical = 12.dp), medium = true)
+                        Copy(status.ifBlank { "Нажмите, чтобы начать голосовой ввод." }, 14)
+                        Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val pill = Modifier.weight(1f).heightIn(min = 48.dp)
+                            Box(pill.background(Ink, RoundedCornerShape(50)).clickable {
+                                if (listening || working) stopTask() else startJarvis(JarvisService.ACTION_LISTEN)
+                            }, contentAlignment = Alignment.Center) {
+                                Copy(if (listening || working) "Остановить" else "Говорить", 12, Paper)
+                            }
+                            Box(pill.background(Rule, RoundedCornerShape(50)).clickable(onClick = close),
+                                contentAlignment = Alignment.Center) { Copy("Закрыть", 12) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopTask() { if (JarvisService.running) startJarvis(JarvisService.ACTION_STOP_TASK) }
+    private fun dismissReport() { CrashReporter.dismiss(requireContext()); report = null }
 
     private fun startJarvis(action: String? = null, task: String? = null): Boolean {
         val started = JarvisService.start(requireContext(), action, task)

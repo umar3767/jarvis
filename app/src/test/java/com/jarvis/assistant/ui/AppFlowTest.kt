@@ -137,7 +137,8 @@ class AppFlowTest {
         val intent = Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, R.id.nav_models)
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             scenario.onActivity { a ->
-                assertEquals(R.id.nav_models, a.findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.nav).selectedItemId)
+                a.supportFragmentManager.executePendingTransactions()
+                assertTrue(a.supportFragmentManager.findFragmentById(R.id.pages) is ModelsFragment)
             }
         }
     }

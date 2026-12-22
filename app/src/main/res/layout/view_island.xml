@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The task island. IslandFrame draws the black shape and morphs it between the compact pill
+<!-- The task island. IslandFrame draws the porcelain shape and morphs it between the compact pill
      (@id/compact) and the expanded card (@id/expanded). -->
 <com.jarvis.assistant.ui.IslandFrame xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -40,7 +40,7 @@
             android:ellipsize="end"
             android:maxWidth="210dp"
             android:maxLines="1"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/text"
             android:textSize="13sp"
             tools:text="Opening WhatsApp…" />
 
@@ -80,7 +80,7 @@
                 android:layout_weight="1"
                 android:fontFamily="sans-serif-medium"
                 android:text="Jarvis"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/text"
                 android:textSize="15sp"
                 tools:ignore="HardcodedText" />
 
@@ -88,7 +88,7 @@
                 android:id="@+id/expState"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="#8E8E93"
+                android:textColor="@color/text_dim"
                 android:textSize="13sp"
                 tools:text="Working" />
 
@@ -107,7 +107,7 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="2"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/text"
             android:textSize="17sp"
             tools:text="Send my wife a message on WhatsApp and tell her I love her" />
 
@@ -119,7 +119,7 @@
             android:ellipsize="end"
             android:lineSpacingExtra="2dp"
             android:maxLines="3"
-            android:textColor="#A1A1A6"
+            android:textColor="@color/text_dim"
             android:textSize="14sp"
             tools:text="Opening WhatsApp…" />
 
@@ -132,25 +132,25 @@
             <TextView
                 android:id="@+id/expPrimary"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="48dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_island_button"
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/text"
                 android:textSize="15sp"
                 tools:text="Stop" />
 
             <TextView
                 android:id="@+id/expSecondary"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="48dp"
                 android:layout_marginStart="10dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_island_button"
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/text"
                 android:textSize="15sp"
                 tools:text="Open Jarvis" />
         </LinearLayout>

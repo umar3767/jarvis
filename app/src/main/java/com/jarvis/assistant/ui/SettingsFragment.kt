@@ -2,6 +2,17 @@ package com.jarvis.assistant.ui
 
 import com.jarvis.assistant.isLite
 import android.content.Intent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.view.children
+import com.jarvis.assistant.memory.MemoryActivity
 import android.os.Bundle
 import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
@@ -112,6 +123,57 @@ class SettingsFragment : Fragment() {
         runCatching {
             refreshers += AssistantSection.attach(requireContext(), settings, ui.scroll.getChildAt(0) as ViewGroup)
         }.onFailure { android.util.Log.e("Settings", "could not add the Assistant section", it) }
+        val content = ui.scroll.getChildAt(0) as ViewGroup
+        val controls = content.children.filter { it != ui.index }.toList()
+        var indexVersion by mutableIntStateOf(0)
+        val back = object : androidx.activity.OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                isEnabled = false
+                controls.forEach { it.visibility = View.GONE }
+                indexVersion++
+                ui.index.visibility = View.VISIBLE
+                ui.scroll.scrollTo(0, 0)
+            }
+        }
+        activity.onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
+        back.handleOnBackPressed()
+        fun details(anchor: View) {
+            back.isEnabled = true
+            ui.index.visibility = View.GONE
+            controls.forEach { it.visibility = View.VISIBLE }
+            ui.scroll.post { _ui?.scroll?.scrollTo(0, anchor.top) }
+        }
+        ui.index.setContent {
+            key(indexVersion) {
+                Column(Modifier.fillMaxWidth()) {
+                    Copy("Настройки", 29, tracking = -.05f, medium = true)
+                    fun models() { (activity as MainActivity).goTo(R.id.nav_models) }
+                    SectionLabel("АССИСТЕНТ")
+                    Entry("Голос", settings.voiceEngine) { details(ui.voiceTitle) }
+                    Entry("Активация", if (settings.wakeWordEnabled) "Голос" else "Вручную") { details(ui.activationTitle) }
+                    SectionLabel("ИНТЕЛЛЕКТ")
+                    Entry("Провайдер", settings.primary()?.name ?: "Выбрать") { models() }
+                    Entry("API-ключ", "Модели") { models() }
+                    SectionLabel("ПРИВАТНОСТЬ")
+                    var rememberTasks by remember { mutableStateOf(settings.rememberTasks) }
+                    Row(Modifier.fillMaxWidth().toggleable(rememberTasks, role = Role.Switch) {
+                        rememberTasks = it
+                        settings.rememberTasks = it
+                    }.heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Copy("Запоминать задачи", modifier = Modifier.weight(1f))
+                        Box(Modifier.size(39.dp, 23.dp).background(if (rememberTasks) Sage else Rule, CircleShape).padding(3.dp),
+                            contentAlignment = if (rememberTasks) Alignment.CenterEnd else Alignment.CenterStart) {
+                            Spacer(Modifier.size(17.dp).background(Surface, CircleShape))
+                        }
+                    }
+                    RuleLine()
+                    Entry("Управление памятью", "Открыть") { startActivity(Intent(activity, MemoryActivity::class.java)) }
+                    Entry("Разрешения", "Посмотреть") { details(ui.permissionsTitle) }
+                    Entry("О вас и поведении", "Изменить") { details(ui.profileTitle) }
+                    Entry("Пройти настройку заново") { ui.rerunSetup.performClick() }
+                }
+            }
+        }
         return ui.root
     }
 

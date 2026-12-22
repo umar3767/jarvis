@@ -186,11 +186,11 @@ class TaskIsland(private val service: AccessibilityService) {
         }
         if (stopLabel != null) {
             b.expPrimary.text = stopLabel
-            b.expPrimary.setTextColor(if (mode == Mode.WORKING) service.color(R.color.danger) else 0xFFFFFFFF.toInt())
+            b.expPrimary.setTextColor(if (mode == Mode.WORKING) service.color(R.color.danger) else service.color(R.color.text))
             b.expPrimary.setOnClickListener { onStop(); if (mode != Mode.WORKING) collapse() }
         } else {
             b.expPrimary.setText(R.string.dismiss)
-            b.expPrimary.setTextColor(0xFFFFFFFF.toInt())
+            b.expPrimary.setTextColor(service.color(R.color.text))
             b.expPrimary.setOnClickListener { hide() }
         }
         b.expSecondary.setText(R.string.open_jarvis)

@@ -13,19 +13,17 @@
         android:focusable="true"
         android:focusableInTouchMode="true"
         android:orientation="vertical"
-        android:paddingHorizontal="18dp"
+        android:paddingHorizontal="23dp"
         android:paddingTop="24dp"
         android:paddingBottom="24dp">
 
-        <TextView
-            style="@style/Jarvis.PageTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/settings_title"
-            tools:ignore="HardcodedText" />
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/index"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
 
         <!-- Voice -->
-        <TextView
+        <TextView android:id="@+id/voiceTitle"
             style="@style/Jarvis.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -232,7 +230,7 @@
         </com.google.android.material.card.MaterialCardView>
 
         <!-- Wake word -->
-        <TextView
+        <TextView android:id="@+id/activationTitle"
             style="@style/Jarvis.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -319,7 +317,7 @@
         </com.google.android.material.card.MaterialCardView>
 
         <!-- Permissions -->
-        <TextView
+        <TextView android:id="@+id/permissionsTitle"
             style="@style/Jarvis.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -339,7 +337,7 @@
         </com.google.android.material.card.MaterialCardView>
 
         <!-- About you -->
-        <TextView
+        <TextView android:id="@+id/profileTitle"
             style="@style/Jarvis.Section"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

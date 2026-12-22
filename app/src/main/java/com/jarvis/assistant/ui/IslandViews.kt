@@ -19,7 +19,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Root of the task island. Draws the black shape itself so it can morph smoothly between the
+ * Root of the task island. Draws the porcelain shape itself so it can morph smoothly between the
  * compact pill and the expanded card ([expansion] 0 → 1), clips the content to that shape, and
  * draws the moving border while Jarvis speaks.
  */
@@ -38,7 +38,7 @@ class IslandFrame @JvmOverloads constructor(context: Context, attrs: AttributeSe
     /** Called once per frame while the island is visible, to refresh live content. */
     var onFrame: (() -> Unit)? = null
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xfff7f4ed.toInt() }
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val shape = Path()
@@ -72,7 +72,7 @@ class IslandFrame @JvmOverloads constructor(context: Context, attrs: AttributeSe
         val radius = lerp(c.height / 2f, 34 * density, p.coerceAtMost(1f))
 
         // While speaking, the shape swells a little with the voice.
-        val provider = speechLevel
+        val provider = speechLevel.takeIf { android.animation.ValueAnimator.areAnimatorsEnabled() }
         val target = if (provider == null) 0f else provider() ?: syntheticLevel()
         smoothed += (target - smoothed) * 0.35f
         val swell = smoothed * 2.5f * density
@@ -89,7 +89,8 @@ class IslandFrame @JvmOverloads constructor(context: Context, attrs: AttributeSe
         canvas.restore()
 
         if (provider != null) drawSpeakingBorder(canvas)
-        if (isAttachedToWindow && visibility == VISIBLE) postInvalidateOnAnimation()
+        if (isShown && provider != null) postInvalidateOnAnimation()
+        else if (isShown && onFrame != null) postInvalidateDelayed(120)
     }
 
     /** A bright arc that sweeps around the border, thicker and brighter with louder speech. */
@@ -99,7 +100,7 @@ class IslandFrame @JvmOverloads constructor(context: Context, attrs: AttributeSe
         if (gradient == null || gradientFor != cx) {
             gradientFor = cx
             gradient = SweepGradient(cx, cy,
-                intArrayOf(0x00FFFFFF, 0x55FFFFFF, 0xFFFFFFFF.toInt(), 0x55FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x66FFFFFF, 0x00FFFFFF),
+                intArrayOf(0x00FFFFFF, 0x557b896b, 0xff7b896b.toInt(), 0x557b896b, 0x00FFFFFF, 0x00FFFFFF, 0x667b896b, 0x00FFFFFF),
                 floatArrayOf(0f, 0.12f, 0.22f, 0.32f, 0.45f, 0.6f, 0.78f, 1f))
         }
         val angle = (SystemClock.uptimeMillis() % 2400L) / 2400f * 360f
@@ -140,7 +141,7 @@ class LevelBars @JvmOverloads constructor(context: Context, attrs: AttributeSet?
     /** Current loudness, 0..1, or null to show a quiet resting state. */
     var level: (() -> Float?)? = null
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xff292e29.toInt() }
     private val heights = FloatArray(4) { 0.15f }
     private val shape = floatArrayOf(0.6f, 1f, 0.8f, 0.5f) // middle bars move most
     private val bar = RectF()
@@ -165,7 +166,7 @@ class LevelBars @JvmOverloads constructor(context: Context, attrs: AttributeSet?
             bar.set(x, (h - bh) / 2, x + bw, (h + bh) / 2)
             canvas.drawRoundRect(bar, bw / 2, bw / 2, paint)
         }
-        if (isAttachedToWindow && visibility == VISIBLE) postInvalidateOnAnimation()
+        if (isShown && source != null && android.animation.ValueAnimator.areAnimatorsEnabled()) postInvalidateOnAnimation()
     }
 }
 

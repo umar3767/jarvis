@@ -100,14 +100,6 @@
                 android:textSize="12sp" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/rememberTasksSwitch"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/remember_tasks"
-                android:textColor="@color/text"
-                tools:ignore="HardcodedText" />
-
-            <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/embeddedSwitch"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
