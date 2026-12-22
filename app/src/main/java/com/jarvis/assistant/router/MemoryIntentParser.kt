@@ -6,7 +6,7 @@ package com.jarvis.assistant.router
  */
 object MemoryIntentParser {
     private val OPT = RegexOption.IGNORE_CASE
-    private val GREETING = Regex("""^(?:(?:hey|ok|okay)\s+)?jarvis[,.]?\s+""", OPT)
+    private val GREETING = Regex("""^(?:(?:hey|ok|okay)\s+)?(?:jarvis|джарвис)[,.]?\s+""", OPT)
 
     private val TEACH_WHEN = Regex(
         """^(?:when|if|whenever) i (?:say|said|tell you|ask for|call)\s+["“']?(.+?)["”']?,?\s+(?:then\s+|you should\s+|please\s+)?""" +
@@ -37,14 +37,36 @@ object MemoryIntentParser {
     )
     private val STYLE_TOPIC = Regex("""\b(short|brief|concise|detailed|long answers?|hindi|hinglish|english|formal|casual|simple|one line)\b""", OPT)
     private val STYLE_CUE = Regex("""\b(prefer|like|want|answers?|repl(?:y|ies)|respond|speak|talk|pasand|chahiye|bolo)\b""", OPT)
-    private val FORGET_VAGUE = setOf("it", "that", "this", "everything", "all", "anything")
+    private val FORGET_VAGUE = setOf("всё", "все", "это", "it", "that", "this", "everything", "all", "anything")
     private val EMPTY_FACTS = setOf("that", "this", "it", "me", "ki", "to")
 
     private const val MAX_FACT = 200
 
-    fun parse(raw: String): MemoryIntent? {
+    private val rememberRu = Regex("""(?:запомни|сохрани в памяти)[, ]+(?:что )?(.+)""", OPT)
+    private val recallRu = Regex("""(?:что ты помнишь|что помнишь|вспомни|найди в памяти) (?:про |об? )?(.+)""", OPT)
+    private val preference = Regex("""(?:я (?:предпочитаю|люблю|обычно)|мне нравится|мой любимый|моя любимая|меня зовут|i (?:prefer|usually|like)|my name is) [^?!;\n]{2,150}[.]?""", OPT)
+    private val relative = Regex("""напомни (?:мне )?через (?:(.+?) )?(минут[уы]?|час(?:а|ов)?)[, ]+(.+)""", OPT)
+    private val absolute = Regex("""напомни (?:мне )?в (\d{1,2}(?::\d{2})?)(?: (утра|дня|вечера|ночи))?[, ]+(.+)""", OPT)
+
+    fun parse(raw: String, automatic: Boolean = false): MemoryIntent? {
         val s = raw.trim().replace(GREETING, "").trim()
         if (s.isEmpty()) return null
+        if (s.startsWith("напомни ", true)) {
+            relative.matchEntire(s)?.let {
+                val amount = RussianControl.number(it.groupValues[1].ifEmpty { "один" }.lowercase())
+                val seconds = amount?.times(if (it.groupValues[2].startsWith("ч", true)) 3600 else 60)
+                return MemoryIntent.Reminder(it.groupValues[3], seconds?.takeIf { n -> n in 60..86400 }?.let(FastCommand::SetTimer))
+            }
+            absolute.matchEntire(s)?.let {
+                return MemoryIntent.Reminder(it.groupValues[3], RussianControl.alarmTime(it.groupValues[1], it.groupValues[2].lowercase()))
+            }
+            return MemoryIntent.Reminder("", null)
+        }
+        if (s.lowercase().trimEnd('?', '.') in setOf("что ты помнишь", "покажи память", "что ты обо мне помнишь")) return MemoryIntent.ListAll
+        recallRu.matchEntire(s)?.let { return MemoryIntent.Recall(it.groupValues[1].trimEnd('?', '.')) }
+        val note = rememberRu.matchEntire(s)?.groupValues?.get(1) ?: s.takeIf { automatic && preference.matches(it) }
+        if (note != null) return MemoryIntent.Remember(note.trimEnd('.'),
+            note.lowercase() in setOf("отвечай кратко", "отвечай подробно", "я предпочитаю короткие ответы"))
         teach(s)?.let { return it }
         FORGET.matchEntire(s)?.groupValues?.get(1)?.let { return forget(it) }
         FORGET_HI.matchEntire(s)?.groupValues?.get(1)?.let { return forget(it) }

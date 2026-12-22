@@ -60,6 +60,8 @@ sealed interface MemoryIntent {
 
     /** [style] is true for preferences about how to answer (short answers, language). */
     data class Remember(val text: String, val style: Boolean) : MemoryIntent
+    data class Recall(val query: String) : MemoryIntent
+    data class Reminder(val title: String, val time: FastCommand?) : MemoryIntent
     data class Forget(val what: String) : MemoryIntent
     data object ListAll : MemoryIntent
 }

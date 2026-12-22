@@ -384,9 +384,13 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("stream_replies", true)
         set(v) = prefs.edit().putBoolean("stream_replies", v).apply()
 
+    var automaticMemory: Boolean
+        get() = prefs.getBoolean("automatic_memory", false)
+        set(v) = prefs.edit().putBoolean("automatic_memory", v).apply()
+
     /** Save the latest 100 eligible tasks and their replay steps on this device. */
     var rememberTasks: Boolean
-        get() = prefs.getBoolean("remember_tasks", true)
+        get() = prefs.getBoolean("remember_tasks", false)
         set(v) = prefs.edit().putBoolean("remember_tasks", v).apply()
 
     // ---- On-device model runtime (llama-server shipped inside the app) ----

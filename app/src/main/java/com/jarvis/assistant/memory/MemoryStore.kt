@@ -75,7 +75,7 @@ class MemoryStore private constructor(context: Context) :
     /** Remembers that saying [phrase] means the app with package [target]. Replaces an older meaning. */
     fun addAlias(phrase: String, target: String, label: String) {
         val key = AppMatcher.cleanQuery(phrase)
-        if (key.isEmpty() || target.isBlank()) return
+        if (key.isEmpty() || target.isBlank() || SensitiveFilter.isSensitive(phrase)) return
         val v = ContentValues().apply {
             put("phrase", key)
             put("target", target)
@@ -89,7 +89,7 @@ class MemoryStore private constructor(context: Context) :
     /** Teaches that [phrase] (as the recognizer hears it) means [meaning]. Stored as an alias whose target starts with "text:". */
     fun addPhraseCorrection(phrase: String, meaning: String) {
         val key = AppMatcher.cleanQuery(phrase)
-        if (key.isEmpty() || meaning.isBlank()) return
+        if (key.isEmpty() || meaning.isBlank() || SensitiveFilter.isSensitive(phrase) || SensitiveFilter.isSensitive(meaning)) return
         val v = ContentValues().apply {
             put("phrase", key)
             put("target", "text:" + meaning.trim().take(60))
@@ -125,7 +125,7 @@ class MemoryStore private constructor(context: Context) :
     /** Saves a note. Identical notes are not duplicated. Keeps at most [MAX_FACTS] notes (oldest plain ones go first). */
     fun addFact(text: String, style: Boolean): Long {
         val clean = MemoryPrompt.sanitize(text, 200)
-        if (clean.length < 3) return -1
+        if (clean.length < 3 || SensitiveFilter.isSensitive(text)) return -1
         val db = writableDatabase
         val existing = db.rawQuery("SELECT id FROM fact WHERE lower(text) = lower(?)", arrayOf(clean)).use {
             if (it.moveToFirst()) it.getLong(0) else -1L
@@ -147,7 +147,7 @@ class MemoryStore private constructor(context: Context) :
 
     fun updateFact(id: Long, text: String) {
         val clean = MemoryPrompt.sanitize(text, 200)
-        if (clean.length < 3) return
+        if (clean.length < 3 || SensitiveFilter.isSensitive(text)) return
         val db = writableDatabase
         db.execSQL("UPDATE fact SET text = ?, updated = ? WHERE id = ?", arrayOf(clean, System.currentTimeMillis(), id))
         ftsDelete(db, id)
@@ -162,6 +162,12 @@ class MemoryStore private constructor(context: Context) :
     fun search(query: String, limit: Int = 4): List<MemoryFact> {
         val terms = MemoryPrompt.searchTerms(query)
         if (terms.isEmpty()) return emptyList()
+        // SQLite lower() is ASCII-only on some devices. Rank the bounded local collection in Kotlin.
+        if (terms.any { word -> word.any { it.code > 127 } }) {
+            return readFacts("SELECT id, text, style FROM fact ORDER BY updated DESC LIMIT $MAX_FACTS", emptyArray())
+                .map { fact -> fact to terms.count { fact.text.contains(it, ignoreCase = true) } }
+                .filter { it.second > 0 }.sortedByDescending { it.second }.take(limit).map { it.first }
+        }
         if (ftsReady) {
             try {
                 val match = terms.joinToString(" OR ") { "$it*" }
@@ -179,16 +185,9 @@ class MemoryStore private constructor(context: Context) :
         return readFacts("SELECT id, text, style FROM fact WHERE $where ORDER BY updated DESC LIMIT ?", args.toTypedArray())
     }
 
-    /**
-     * The memory block for a prompt. Style notes always go in. Other notes go only to models running on the phone,
-     * unless [shareWithCloud] is on.
-     */
     fun promptContext(task: String, toLocal: Boolean, shareWithCloud: Boolean): String {
-        val style = styleFacts()
-        val shareable = toLocal || shareWithCloud
-        val relevant = if (shareable) search(task) else emptyList()
-        val tasks = if (shareable) relatedTasks(task) else emptyList()
-        return MemoryPrompt.build(style, relevant, tasks)
+        if ((!toLocal && !shareWithCloud) || SensitiveFilter.isSensitive(task)) return ""
+        return MemoryPrompt.build(styleFacts(2), search(task, 3), relatedTasks(task, 2))
     }
 
     // ---- Tasks that were done ----
@@ -313,13 +312,11 @@ class MemoryStore private constructor(context: Context) :
         // Avoid deleting unrelated facts from very short search terms.
         if (w.length < 3) return removed
 
-        val ids = db.rawQuery(
-            "SELECT id FROM fact WHERE lower(text) LIKE ?",
-            arrayOf("%$w%"),
-        ).use {
-            val l = ArrayList<Long>()
-            while (it.moveToNext()) l += it.getLong(0)
-            l
+        // Literal matching prevents a spoken SQL wildcard from deleting unrelated notes.
+        val ids = db.rawQuery("SELECT id, text FROM fact", null).use {
+            val matches = ArrayList<Long>()
+            while (it.moveToNext()) if (it.getString(1).contains(w, ignoreCase = true)) matches += it.getLong(0)
+            matches
         }
 
         ids.forEach { delete(Kind.FACT, it); removed++ }

@@ -45,17 +45,18 @@ class MemoryStoreTest {
     }
 
     @Test
-    fun styleNotesAlwaysGoToThePrompt_otherNotesOnlyToLocalModels() {
+    fun evenStyleNotesRequireCloudConsent() {
         store.addFact("I prefer short answers", true)
         store.addFact("my wifi name is HomeNet", false)
         val local = store.promptContext("what is my wifi name", toLocal = true, shareWithCloud = false)
         assertTrue(local.contains("short answers"))
         assertTrue(local.contains("HomeNet"))
         val cloud = store.promptContext("what is my wifi name", toLocal = false, shareWithCloud = false)
-        assertTrue(cloud.contains("short answers"))
+        assertTrue(cloud.isEmpty())
         assertFalse(cloud.contains("HomeNet"))
         val sharedCloud = store.promptContext("what is my wifi name", toLocal = false, shareWithCloud = true)
         assertTrue(sharedCloud.contains("HomeNet"))
+        assertTrue(sharedCloud.contains("short answers"))
     }
 
     @Test
@@ -202,5 +203,25 @@ class MemoryStoreTest {
         assertTrue(store.promptContext("biryani", toLocal = true, shareWithCloud = false).contains("biryani"))
         assertTrue(store.promptContext("biryani", toLocal = false, shareWithCloud = false).isEmpty())
         assertTrue(store.promptContext("biryani", toLocal = false, shareWithCloud = true).contains("biryani"))
+    }
+
+    @Test fun russianRankingEditsAndLiteralDeletion() {
+        val id = store.addFact("Кофе с молоком", false)
+        store.addFact("Кофе без сахара", false)
+        assertEquals(id, store.search("кофе молоко").first().id)
+        store.updateFact(id, "мой пароль 5555")
+        assertEquals("Кофе с молоком", store.search("молоко").single().text)
+        assertEquals(-1L, store.addFact("сообщение от друга", false))
+        assertNull(store.startTask("Отправь Анне личное письмо", true))
+        assertEquals(0, store.forget("%%%"))
+        assertEquals(2, store.forget("кофе"))
+        assertTrue(store.search("кофе").isEmpty())
+    }
+
+    @Test fun captureRequiresConsent() {
+        val settings = com.jarvis.assistant.Settings(ApplicationProvider.getApplicationContext<Context>())
+        assertFalse(settings.automaticMemory)
+        assertFalse(settings.rememberTasks)
+        assertFalse(settings.shareMemoryWithCloud)
     }
 }

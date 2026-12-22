@@ -41,6 +41,8 @@ import com.jarvis.assistant.ai.LocalServerManager
 import com.jarvis.assistant.ai.LocalWarmup
 import com.jarvis.assistant.ai.TaskKind
 import com.jarvis.assistant.memory.MemoryStore
+import com.jarvis.assistant.memory.MemoryPrompt
+import com.jarvis.assistant.memory.SensitiveFilter
 import com.jarvis.assistant.persona.DailyGreeting
 import com.jarvis.assistant.persona.GreetingStore
 import com.jarvis.assistant.persona.Persona
@@ -574,7 +576,7 @@ class JarvisService : Service() {
                 val session = Llm.newSession(config, chatPrompt(), emptyList())
                 session.onStatus { text -> main.post { if (!isStale(id) && !destroyed) update(text) } }
 
-                session.seedHistory(earlier)
+                if (profile.runtimeClient != null || settings.shareMemoryWithCloud) session.seedHistory(earlier)
                 activeSession = session
                 if (isStale(id)) session.cancel()
                 // Speak the answer sentence by sentence while it is still being written.
@@ -783,9 +785,9 @@ class JarvisService : Service() {
             worker.execute { if (!locked) runCatching { phraseMap = memoryStore.phraseCorrections() } }
         }
         val key = Routine.key(spoken)
-        if (key == "cancel routine" || key == "रूटीन रोकें") { handleCancel(null); return }
-        val resume = key == "continue routine" || key == "रूटीन जारी रखें"
-        val prefix = listOf("run routine", "रूटीन चलाओ").firstOrNull { key == it || key.startsWith("$it ") }
+        if (key == "отмени сценарий" || key == "cancel routine" || key == "रूटीन रोकें") { handleCancel(null); return }
+        val resume = key == "продолжи сценарий" || key == "continue routine" || key == "रूटीन जारी रखें"
+        val prefix = listOf("запусти сценарий", "выполни сценарий", "run routine", "रूटीन चलाओ").firstOrNull { key == it || key.startsWith("$it ") }
         val explicitRoutine = resume || prefix != null
         val task = if (explicitRoutine) spoken else PhraseCorrector.apply(spoken, phraseMap)
         // Phrases about the tasks themselves are never tasks: "cancel", "stop that, open YouTube", "what are you doing".
@@ -802,7 +804,7 @@ class JarvisService : Service() {
             null -> Unit
         }
         // A bare name must not intercept built-in commands such as "offline mode" or "forget my note".
-        val memoryIntent = if (explicitRoutine) null else MemoryIntentParser.parse(task)
+        val memoryIntent = if (explicitRoutine) null else MemoryIntentParser.parse(task, settings.automaticMemory && !locked && spoken == task)
         val parsed = if (!explicitRoutine && memoryIntent == null) FastCommandRouter.parse(task) else null
         // "Search for X" right after "open YouTube" searches YouTube; in another app Jarvis opened, phone control searches it.
         val searchInApp = parsed is FastCommand.WebSearch && searchesAppInFront(parsed, task)
@@ -850,10 +852,13 @@ class JarvisService : Service() {
         }
         val id = idCounter.incrementAndGet()
         board.start(id, task, type)
-        val keep = !routineRequest && !locked && settings.aiMode != AiMode.OFFLINE && memoryIntent == null &&
+        val keep = !routineRequest && !locked && memoryIntent == null &&
             fast !is FastCommand.TypeText && fast !is FastCommand.Dial && fast !is FastCommand.CallContact &&
             fast !is FastCommand.Notifications && fast !is FastCommand.Chain
-        if (keep) history.start(id, task, forContext = type != TaskType.INSTANT)
+        if (routineRequest && !locked) history.start(id, "Сценарий", forContext = false)
+        else if (fast is FastCommand.Chain && !locked) history.start(id, "Цепочка действий", forContext = false)
+        else if (memoryIntent is MemoryIntent.Reminder && !locked) history.start(id, "Напоминание", forContext = false)
+        else if (keep && !SensitiveFilter.isSensitive(task)) history.start(id, task, forContext = type == TaskType.CHAT)
         if (type != TaskType.INSTANT) {
             taskId = id
             cancelled = false
@@ -891,7 +896,7 @@ class JarvisService : Service() {
                         }
                         val host = hostFor(id)
                         fastActions.handleMemory(memoryIntent, { !host.isCancelled }, host::ask).also {
-                            if (memoryIntent is MemoryIntent.TeachPhrase) runCatching { phraseMap = memoryStore.phraseCorrections() }
+                            if (memoryIntent is MemoryIntent.TeachPhrase || memoryIntent is MemoryIntent.Forget) runCatching { phraseMap = memoryStore.phraseCorrections() }
                         }
                     } else {
                         withUi(type == TaskType.PHONE, busy) {
@@ -907,7 +912,7 @@ class JarvisService : Service() {
                 }
                 trace.mark("acted")
                 if (outcome.irreversible) board.markIrreversible(id)
-                if (fast is FastCommand.OpenApp && !outcome.success && outcome.app == null) {
+                if (settings.automaticMemory && fast is FastCommand.OpenApp && !outcome.success && outcome.app == null) {
                     failedApp = fast.query to SystemClock.elapsedRealtime()
                 }
                 history.step(id, outcome.message)
@@ -933,6 +938,7 @@ class JarvisService : Service() {
                     if (resuming) R.string.routine_not_paused else R.string.routine_not_found))
                 run.execute(this, { !host.isCancelled }) { step, progress ->
                     host.status(progress)
+                    host.recordStep(progress)
                     val action = fastActions.execute(step.command(), {}, { !host.isCancelled }, null)
                     action.message.takeUnless { action.success }
                 }
@@ -953,6 +959,7 @@ class JarvisService : Service() {
      * failed "open whtsup" never teaches that whtsup means Maps).
      */
     private fun learnFromRetry(outcome: FastActionExecutor.Result): String {
+        if (!settings.automaticMemory) return outcome.message
         val failed = failedApp
         val entry = outcome.app
         if (failed == null || entry == null || !outcome.success) return outcome.message
@@ -967,7 +974,7 @@ class JarvisService : Service() {
     /** The model path: acknowledge, then let the phone agent or the chat model answer on the worker thread. */
     private fun runModelTask(task: String, id: Int, type: TaskType) {
         scheduleAck(id)
-        val earlier = if (settings.aiMode == AiMode.OFFLINE || locked) emptyList() else recentConversation()
+        val earlier = if (locked) emptyList() else MemoryPrompt.recent(task, recentConversation())
         val phoneAction = type == TaskType.PHONE
 
         worker.execute {
@@ -987,7 +994,7 @@ class JarvisService : Service() {
                 AgentResult(false, Llm.failure(e))
             }
             trace.mark("model")
-            main.post { deliver(task, id, result, keepInHistory = true, via = "model") }
+            main.post { deliver(task, id, result, keepInHistory = !phoneAction, via = "model") }
         }
     }
 
@@ -1046,7 +1053,8 @@ class JarvisService : Service() {
         val note = if (streamed) null else pendingNote.also { pendingNote = null }
         val result = AgentResult(result0.success, listOfNotNull(prefix, note, result0.summary).joinToString(" "))
         lastResult = result.summary.takeUnless { locked }
-        if (keepInHistory && !locked && settings.aiMode != AiMode.OFFLINE) remember(task, result.summary)
+        if (keepInHistory && !locked && !SensitiveFilter.isSensitive(task) && !SensitiveFilter.isSensitive(result.summary))
+            remember(task, result.summary)
         if (streamed) {
             // Each sentence is shown as it is spoken; the final text appears when the last one is done.
             streamer.whenDone {

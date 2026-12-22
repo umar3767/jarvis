@@ -67,7 +67,7 @@ internal object RussianControl {
         put("одну", 1)
         put("две", 2)
     }
-    private fun number(s: String): Int? {
+    internal fun number(s: String): Int? {
         s.toIntOrNull()?.let { return it.takeIf { n -> n in 0..100 } }
         numbers[s]?.let { return it }
         val tens = numbers[s.substringBefore(' ')] ?: return null
@@ -75,7 +75,7 @@ internal object RussianControl {
         return if (tens in 20..90 && units in 1..9) tens + units else null
     }
 
-    private fun alarmTime(time: String, period: String): SetAlarm? {
+    internal fun alarmTime(time: String, period: String): SetAlarm? {
         val parts = time.replace(':', ' ').split(' ')
         for (i in minOf(2, parts.size) downTo 1) {
             var h = number(parts.take(i).joinToString(" ")) ?: continue

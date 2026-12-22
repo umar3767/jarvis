@@ -51,4 +51,22 @@ class MemoryIntentParserTest {
         assertNull(p("remember that"))
         assertNull(p(""))
     }
+
+    @Test fun preferencesAndPersonalDataRequireOptInOrExplicitVerb() {
+        val fact = "Я обычно пью кофе утром"
+        assertNull(p(fact))
+        assertEquals(MemoryIntent.Remember(fact, false), MemoryIntentParser.parse(fact, automatic = true))
+        assertNull(MemoryIntentParser.parse("Я люблю кофе?", automatic = true))
+        assertEquals(MemoryIntent.Remember("меня зовут Анна", false), p("Джарвис, запомни, что меня зовут Анна"))
+        assertEquals(MemoryIntent.Recall("кофе"), p("Что ты помнишь про кофе?"))
+        assertEquals(MemoryIntent.Forget("кофе"), p("Удали из памяти кофе"))
+    }
+
+    @Test fun remindersUseTheLocalClockAndRejectInvalidTimes() {
+        assertEquals(MemoryIntent.Reminder("купить хлеб", FastCommand.SetAlarm(18, 30)), p("Напомни в 18:30 купить хлеб"))
+        assertEquals(MemoryIntent.Reminder("позвонить", FastCommand.SetAlarm(19, 0)), p("Напомни в 7 вечера позвонить"))
+        assertEquals(MemoryIntent.Reminder("вода", FastCommand.SetTimer(3600)), p("Напомни через час вода"))
+        assertEquals(MemoryIntent.Reminder("перерыв", FastCommand.SetTimer(600)), p("Напомни через десять минут перерыв"))
+        assertNull((p("Напомни в 25:60 кофе") as MemoryIntent.Reminder).time)
+    }
 }

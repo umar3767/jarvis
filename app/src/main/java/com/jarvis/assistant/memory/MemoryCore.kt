@@ -10,6 +10,8 @@ object MemoryPrompt {
     private const val MAX_ITEM = 160
     private val UNSAFE = Regex("""[<>{}\[\]`]""")
     private val STOP = setOf(
+        "джарвис", "мне", "мой", "моя", "моё", "мои", "меня", "что", "как", "какой", "какая", "какие", "где", "когда",
+        "это", "про", "для", "пожалуйста", "скажи", "расскажи", "помнишь", "было", "или", "есть", "чем", "ещё",
         "the", "and", "for", "you", "are", "was", "what", "who", "how", "why", "when", "where", "this", "that", "with", "have",
         "has", "had", "can", "could", "would", "should", "tell", "about", "please", "jarvis", "your", "from", "into", "mera",
         "meri", "mere", "kya", "hai", "ho", "ko", "ka", "ki", "ke", "se", "mein", "par", "aur",
@@ -23,9 +25,20 @@ object MemoryPrompt {
     fun searchTerms(query: String): List<String> =
         query.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 && it !in STOP }.distinct().take(6)
 
+    private val followUp = Regex("""^(?:а |ещё |дальше|продолжи|подробнее|повтори|теперь |затем |и |это |and |then |continue|more |what about |tell me more)""")
+
+    fun recent(task: String, exchanges: List<Pair<String, String>>): List<Pair<String, String>> {
+        val terms = searchTerms(task)
+        val follows = followUp.containsMatchIn(task.trim().lowercase())
+        return exchanges.filterIndexed { i, (question, answer) ->
+            !SensitiveFilter.isSensitive(question) && !SensitiveFilter.isSensitive(answer) &&
+                ((follows && i == exchanges.lastIndex) || terms.any { question.contains(it, true) || answer.contains(it, true) })
+        }.takeLast(2).map { (q, a) -> sanitize(q) to sanitize(a, 320) }
+    }
+
     fun build(styleFacts: List<MemoryFact>, relevant: List<MemoryFact>, earlierTasks: List<String> = emptyList()): String {
-        val lines = (styleFacts + relevant).distinctBy { it.id }.map { sanitize(it.text) }.filter { it.isNotEmpty() }
-        val tasks = earlierTasks.map { sanitize(it) }.filter { it.isNotEmpty() }
+        val lines = (styleFacts + relevant).distinctBy { it.id }.filterNot { SensitiveFilter.isSensitive(it.text) }.take(5).map { sanitize(it.text) }.filter { it.isNotEmpty() }
+        val tasks = earlierTasks.filterNot(SensitiveFilter::isSensitive).take(2).map { sanitize(it) }.filter { it.isNotEmpty() }
         if (lines.isEmpty() && tasks.isEmpty()) return ""
         return buildString {
             if (lines.isNotEmpty()) {

@@ -35,4 +35,13 @@ class MemoryCoreTest {
         assertFalse(block.contains("<"))
         assertFalse(block.contains(">"))
     }
+
+    @Test fun onlyRelevantSafeExchangesFitTheContextBudget() {
+        val coffee = "Как приготовить кофе?" to "Я".repeat(500)
+        val exchanges = listOf("Пароль кофе" to "секрет", coffee, "Облака" to "Дождь")
+        assertEquals(listOf(coffee.first to "Я".repeat(320)), MemoryPrompt.recent("кофе", exchanges))
+        assertEquals(listOf(exchanges.last()), MemoryPrompt.recent("Продолжи", exchanges))
+        assertTrue(MemoryPrompt.recent("Сколько времени?", exchanges).isEmpty())
+        assertEquals("", MemoryPrompt.build(emptyList(), listOf(MemoryFact(1, "Переписка с Анной", false))))
+    }
 }

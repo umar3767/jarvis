@@ -175,18 +175,23 @@ class SettingsFragment : Fragment() {
                     Entry("Провайдер", settings.primary()?.name ?: "Выбрать") { models() }
                     Entry("API-ключ", if (settings.primary()?.apiKey.isNullOrBlank()) "Подключить" else "Изменить") { models() }
                     SectionLabel("ПРИВАТНОСТЬ")
-                    var rememberTasks by remember { mutableStateOf(settings.rememberTasks) }
-                    Row(Modifier.fillMaxWidth().toggleable(rememberTasks, role = Role.Switch) {
-                        rememberTasks = it
-                        settings.rememberTasks = it
-                    }.heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Copy("Запоминать задачи", modifier = Modifier.weight(1f))
-                        Box(Modifier.size(39.dp, 23.dp).background(if (rememberTasks) Sage else Rule, CircleShape).padding(3.dp),
-                            contentAlignment = if (rememberTasks) Alignment.CenterEnd else Alignment.CenterStart) {
-                            Spacer(Modifier.size(17.dp).background(Surface, CircleShape))
+                    @Composable fun MemorySwitch(label: String, initial: Boolean, save: (Boolean) -> Unit) {
+                        var enabled by remember { mutableStateOf(initial) }
+                        Row(Modifier.fillMaxWidth().toggleable(enabled, role = Role.Switch) {
+                            enabled = it
+                            save(it)
+                        }.heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Copy(label, modifier = Modifier.weight(1f))
+                            Box(Modifier.size(39.dp, 23.dp).background(if (enabled) Sage else Rule, CircleShape).padding(3.dp),
+                                contentAlignment = if (enabled) Alignment.CenterEnd else Alignment.CenterStart) {
+                                Spacer(Modifier.size(17.dp).background(Surface, CircleShape))
+                            }
                         }
+                        RuleLine()
                     }
-                    RuleLine()
+                    MemorySwitch("Журнал операций", settings.rememberTasks) { settings.rememberTasks = it }
+                    MemorySwitch("Запоминать предпочтения и привычки автоматически", settings.automaticMemory) { settings.automaticMemory = it }
+                    MemorySwitch("Передавать подходящие записи облачной модели", settings.shareMemoryWithCloud) { settings.shareMemoryWithCloud = it }
                     Entry("Управление памятью", "Открыть") { startActivity(Intent(activity, MemoryActivity::class.java)) }
                     Entry("Разрешения", "Посмотреть") { details(ui.permissionsTitle) }
                 }

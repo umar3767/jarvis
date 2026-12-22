@@ -97,7 +97,9 @@ class FastActionExecutor(
     private fun run(cmd: FastCommand, recordStep: (String) -> Unit, canAct: () -> Boolean, asker: ((String) -> String?)?): Result = when (cmd) {
         is FastCommand.Chain -> if (a11y == null && cmd.steps.any { it is FastCommand.OpenApp }) {
             Result(true, false, "Без доступа к управлению телефоном нельзя проверить запуск приложения.")
-        } else runChain(cmd.steps, canAct) { execute(it, recordStep, canAct, asker) }
+        } else runChain(cmd.steps, canAct) { step ->
+            execute(step, recordStep, canAct, asker).also { recordStep(it.message) }
+        }
         is FastCommand.Notifications -> notifications(cmd, canAct, asker)
         FastCommand.NotificationAccess -> {
             val ok = !isLite && startIntent(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -586,9 +588,32 @@ class FastActionExecutor(
     // ---- Memory ----
 
     /** Carries out a memory request. Only called for sentences the user spoke. */
+    private fun reminder(reminder: MemoryIntent.Reminder, canAct: () -> Boolean, ask: (String) -> String?): Result {
+        val title = reminder.title.trim()
+        if (SensitiveFilter.isSensitive(title)) return Result(true, false, SensitiveFilter.REFUSAL)
+        val (clock, whenText) = when (val time = reminder.time) {
+            is FastCommand.SetTimer -> Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, time.seconds) to "через ${time.seconds / 60} мин."
+            is FastCommand.SetAlarm -> Intent(AlarmClock.ACTION_SET_ALARM)
+                .putExtra(AlarmClock.EXTRA_HOUR, time.hour).putExtra(AlarmClock.EXTRA_MINUTES, time.minute) to
+                "в %02d:%02d".format(Locale.ROOT, time.hour, time.minute)
+            else -> return Result(true, false, "Скажите «Напомни в 18:30 купить хлеб» или «Напомни через десять минут сделать перерыв».")
+        }
+        if (title.length !in 1..120 || !canAct() || !SensitiveActions.isYes(ask("Передать напоминание «$title» $whenText в приложение часов?")) || !canAct())
+            return Result(true, false, "Напоминание отменено.")
+        clock.putExtra(AlarmClock.EXTRA_MESSAGE, title).putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        return if (startIntent(clock)) Result(true, true, "Проверьте напоминание и подтвердите его в часах.")
+        else Result(true, false, "Часы недоступны. Установите напоминание вручную.")
+    }
+
     fun handleMemory(intent: MemoryIntent, canAct: () -> Boolean, ask: (String) -> String?): Result {
+        if (!canAct()) return Result(true, false, "Действие остановлено.")
         val store = memory() ?: return Result(true, false, "My memory isn't available right now.")
         return when (intent) {
+            is MemoryIntent.Reminder -> reminder(intent, canAct, ask)
+            is MemoryIntent.Recall -> {
+                val facts = store.search(intent.query, 3).filterNot { SensitiveFilter.isSensitive(it.text) }
+                Result(true, true, facts.joinToString(". ") { it.text }.ifEmpty { "Подходящих записей нет." })
+            }
             is MemoryIntent.TeachApp -> teach(store, intent)
             is MemoryIntent.TeachPhrase -> {
                 if (SensitiveFilter.isSensitive(intent.phrase) || SensitiveFilter.isSensitive(intent.meaning)) Result(true, false, SensitiveFilter.REFUSAL)
@@ -600,21 +625,17 @@ class FastActionExecutor(
             is MemoryIntent.Remember -> {
                 if (SensitiveFilter.isSensitive(intent.text)) return Result(true, false, SensitiveFilter.REFUSAL)
                 val id = store.addFact(intent.text, intent.style)
-                if (id >= 0) Result(true, true, if (intent.style) "Okay, I'll keep that in mind." else "Okay, I'll remember that.")
-                else Result(true, false, "I couldn't save that.")
+                if (id >= 0) Result(true, true, "Запомнил.") else Result(true, false, "Не удалось сохранить запись.")
             }
             is MemoryIntent.Forget -> {
                 if (!canAct() || !SensitiveActions.isYes(ask("Удалить из памяти все записи по вашему запросу?")) || !canAct())
                     return Result(true, false, "Удаление отменено.")
                 val n = store.forget(intent.what)
-                if (n > 0) Result(true, true, "Okay, I forgot $n ${if (n == 1) "thing" else "things"}.")
-                else Result(true, true, "I don't have anything saved about that.")
+                Result(true, true, if (n > 0) "Удалено записей — $n." else "Таких записей нет.")
             }
             MemoryIntent.ListAll -> {
-                val items = store.all()
-                if (items.isEmpty()) Result(true, true, "I haven't saved anything yet.")
-                else Result(true, true, "I remember ${items.size} ${if (items.size == 1) "thing" else "things"}. " +
-                    "The latest: ${items.take(3).joinToString("; ") { it.title }}. Open Memories in Jarvis to see or change them.")
+                val count = store.all().count { it.kind != MemoryStore.Kind.TASK }
+                Result(true, true, "Сохранено записей — $count. Откройте раздел «Память» для просмотра.")
             }
         }
     }
@@ -640,6 +661,7 @@ class FastActionExecutor(
 
     /** Saves "[phrase] -> [entry]" after the user repeated a failed command with the right name. */
     fun learnAlias(phrase: String, entry: AppEntry) {
+        if (!settings.automaticMemory || SensitiveFilter.isSensitive(phrase)) return
         runCatching { memory()?.addAlias(phrase, entry.packageName, entry.label) }
     }
 

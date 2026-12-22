@@ -12,7 +12,14 @@ object SensitiveFilter {
     )
     private val LONG_NUMBER = Regex("""(?:\d[ -]?){12,}""")
 
-    fun isSensitive(text: String): Boolean = WORDS.containsMatchIn(text) || LONG_NUMBER.containsMatchIn(text)
+    private val PRIVATE = Regex(
+        """переписк|сообщени|напиши |отправь |прочитай чат|личн(ое|ые) письм|смс|парол|секрет|токен|ключ (?:api|доступа)|api[-_ ]?ключ|код доступа|""" +
+            """\b(?:message[s]?|inbox|sms|e-?mail|chat|dm|send|text me|api[_-]?key|bearer|token|secret)\b|(?:sk-|gsk_|ghp_|AIza)[\w-]{12,}|\b\d{5,8}\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
-    const val REFUSAL = "I won't store that, because it looks like a password or a private number."
+    fun isSensitive(text: String): Boolean =
+        WORDS.containsMatchIn(text) || LONG_NUMBER.containsMatchIn(text) || PRIVATE.containsMatchIn(text)
+
+    const val REFUSAL = "Не сохраняю секреты и личную переписку."
 }

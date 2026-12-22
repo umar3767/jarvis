@@ -120,7 +120,8 @@ class MemoryActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton(R.string.save) { _, _ ->
                 val text = input.text.toString()
-                updateStore { store.updateFact(item.id, text) }
+                if (SensitiveFilter.isSensitive(text)) Toast.makeText(this, SensitiveFilter.REFUSAL, Toast.LENGTH_SHORT).show()
+                else updateStore { store.updateFact(item.id, text) }
             }
             .setNegativeButton(R.string.cancel, null)
             .show()

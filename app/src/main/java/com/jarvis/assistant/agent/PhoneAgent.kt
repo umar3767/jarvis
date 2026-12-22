@@ -131,7 +131,8 @@ class PhoneAgent(
             "\n\nAnother assistant started this task and was interrupted. It already did these actions, in order:\n" +
                 actionLog.joinToString("\n") { "- $it" } + "\nCheck the current screen and continue from there; don't repeat anything already done (for example, don't send a message twice)."
         } else ""
-        var userText: String? = "${earlier}${contextNotes(task, profile)}Task: $task$handover\n\n${observe(a11y)}"
+        val previous = if (profile.runtimeClient != null || settings.shareMemoryWithCloud) earlier else ""
+        var userText: String? = "${previous}${contextNotes(task, profile)}Task: $task$handover\n\n${observe(a11y)}"
         var outputs = emptyList<ToolOutput>()
         var nudges = 0
 
@@ -257,7 +258,7 @@ class PhoneAgent(
     /** Things that change from request to request. They go in the user message so the system prompt stays identical and cacheable. */
     private fun contextNotes(task: String, profile: ModelProfile): String {
         val now = SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", Locale.getDefault()).format(Date())
-        val notes = if (profile.runtimeClient != null || settings.shareMemoryWithCloud) settings.personalNotes.trim() else ""
+        val notes = if (profile.runtimeClient != null || settings.shareMemoryWithCloud) settings.personalNotes.trim().takeUnless { com.jarvis.assistant.memory.SensitiveFilter.isSensitive(it) }.orEmpty().take(320) else ""
         val memory = gate.memoryContext(task, profile)
         return buildString {
             append("Current date/time: $now.\n")

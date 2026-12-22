@@ -83,15 +83,58 @@ jobs:
           for apk in */debug/*.apk; do
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
           done
-          sha256sum */debug/*.apk > SHA256SUMS
+          mkdir -p downloads
+          for edition in Full Lite; do
+            flavor=${edition,,}
+            cp "$flavor/debug/app-$flavor-arm64-v8a-debug.apk" "downloads/JARVIS-$edition-ARM64.apk"
+            cp "$flavor/debug/app-$flavor-universal-debug.apk" "downloads/JARVIS-$edition-Universal.apk"
+          done
+          (cd downloads && sha256sum *.apk) > SHA256SUMS
+          sha256sum */debug/*-{armeabi-v7a,x86_64}-debug.apk >> SHA256SUMS
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: jarvis-debug-apk
+          name: JARVIS-Lite-ARM64
+          compression-level: 0
+          if-no-files-found: error
+          path: app/build/outputs/apk/downloads/JARVIS-Lite-ARM64.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: JARVIS-Lite-Universal
+          compression-level: 0
+          if-no-files-found: error
+          path: app/build/outputs/apk/downloads/JARVIS-Lite-Universal.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: JARVIS-Full-ARM64
+          compression-level: 0
+          if-no-files-found: error
+          path: app/build/outputs/apk/downloads/JARVIS-Full-ARM64.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: JARVIS-Full-Universal
+          compression-level: 0
+          if-no-files-found: error
+          path: app/build/outputs/apk/downloads/JARVIS-Full-Universal.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          path: app/build/outputs/apk/SHA256SUMS
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: additional-apks
+          compression-level: 0
           if-no-files-found: error
           path: |
-            app/build/outputs/apk/*/debug/*.apk
-            app/build/outputs/apk/SHA256SUMS
+            app/build/outputs/apk/*/debug/*-armeabi-v7a-debug.apk
+            app/build/outputs/apk/*/debug/*-x86_64-debug.apk
 
       - name: Unit tests and lint
         run: ./gradlew testFullDebugUnitTest testLiteDebugUnitTest lintFullDebug lintLiteDebug --continue
