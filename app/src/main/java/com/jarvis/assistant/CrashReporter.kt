@@ -62,9 +62,12 @@ object CrashReporter {
     private fun fmt(t: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(t))
 }
 
-class JarvisApp : Application() {
+open class JarvisApp : Application() {
+    internal open fun credentialKey(create: Boolean) = Credentials.deviceKey(create)
+
     override fun onCreate() {
         super.onCreate()
         CrashReporter.install(this)
+        Settings(this).migrateCredentials()
     }
 }

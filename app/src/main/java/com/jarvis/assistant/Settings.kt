@@ -87,7 +87,8 @@ data class ProviderConfig(
 )
 
 class Settings(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+    private val app = context.applicationContext as JarvisApp
+    private val prefs = app.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
 
     var maxSteps: Int
         get() = prefs.getInt("max_steps", 40)
@@ -157,44 +158,62 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("fallback", true)
         set(v) = prefs.edit().putBoolean("fallback", v).apply()
 
-    fun profiles(): List<ModelProfile> {
-        migrateLegacyProvider()
+    private fun ModelProfile.scope() = JSONArray(listOf("model", id, providerId, Endpoints.credentialOrigin(baseUrl))).toString()
+
+    private fun ModelProfile.stored() = copy(apiKey = "").toJson()
+        .put("sealedKey", Credentials.seal(app, scope(), apiKey))
+
+    private fun storedProfiles(): List<JSONObject> {
         val arr = JSONArray(prefs.getString("profiles", "[]"))
-        return (0 until arr.length()).map { ModelProfile.fromJson(arr.getJSONObject(it)) }
+        return List(arr.length()) { arr.getJSONObject(it) }
+    }
+
+    fun profiles(): List<ModelProfile> {
+        if (!migrateCredentials()) return emptyList()
+        return storedProfiles().map { row ->
+            val profile = ModelProfile.fromJson(row)
+            val key = try {
+                Credentials.open(app, profile.scope(), row.optString("sealedKey"))
+            } catch (_: Exception) { "" }
+            profile.copy(apiKey = key)
+        }
     }
 
     var primaryId: String?
-        get() = prefs.getString("primary", null)?.takeIf { id -> profiles().any { it.id == id } } ?: profiles().firstOrNull()?.id
+        get() = primary()?.id
         set(v) = prefs.edit().putString("primary", v).apply()
 
-    fun primary(): ModelProfile? = profiles().let { all -> all.firstOrNull { it.id == primaryId } ?: all.firstOrNull() }
+    fun primary(): ModelProfile? = profiles().let { all ->
+        val id = prefs.getString("primary", null)
+        all.firstOrNull { it.id == id } ?: all.firstOrNull()
+    }
 
-    /** Primary first, then the others in the order they were added. */
     fun modelsInOrder(): List<ModelProfile> {
-        val all = profiles()
-        val p = primary() ?: return all
-        return listOf(p) + all.filter { it.id != p.id }
+        val id = prefs.getString("primary", null)
+        return profiles().sortedByDescending { it.id == id }
     }
 
-    fun saveProfile(profile: ModelProfile) {
-        val all = profiles().toMutableList()
-        val i = all.indexOfFirst { it.id == profile.id }
-        if (i >= 0) all[i] = profile else all += profile
-        writeProfiles(all)
-        if (all.size == 1) primaryId = profile.id
+    fun saveProfile(profile: ModelProfile): Boolean = synchronized(prefs) {
+        if (!migrateCredentials()) return false
+        val row = try { profile.stored() } catch (_: Exception) { return false }
+        val all = storedProfiles().toMutableList()
+        val i = all.indexOfFirst { it.getString("id") == profile.id }
+        if (i >= 0) all[i] = row else all += row
+        prefs.edit().putString("profiles", JSONArray(all).toString()).apply {
+            if (all.size == 1) putString("primary", profile.id)
+        }.apply()
+        true
     }
 
-    fun deleteProfile(id: String) {
-        writeProfiles(profiles().filter { it.id != id })
-        if (prefs.getString("primary", null) == id) primaryId = profiles().firstOrNull()?.id
+    fun deleteProfile(id: String) = synchronized(prefs) {
+        if (!migrateCredentials()) return
+        val all = storedProfiles().filter { it.getString("id") != id }
+        prefs.edit().putString("profiles", JSONArray(all).toString()).apply {
+            if (prefs.getString("primary", null) == id) remove("primary")
+        }.apply()
     }
 
-    private fun writeProfiles(list: List<ModelProfile>) =
-        prefs.edit().putString("profiles", JSONArray(list.map { it.toJson() }).toString()).apply()
-
-    /** Earlier versions stored one setting per provider; turn any that were filled in into profiles. */
-    private fun migrateLegacyProvider() {
-        if (prefs.contains("profiles")) return
+    private fun legacyProfiles(): List<ModelProfile> {
         val migrated = PROVIDERS.mapNotNull { p ->
             val key = prefs.getString("p.${p.id}.key", "")!!
             val model = prefs.getString("p.${p.id}.model", null)
@@ -205,11 +224,33 @@ class Settings(context: Context) {
                 model = model ?: p.defaultModel, effort = prefs.getString("p.${p.id}.effort", "medium")!!.ifEmpty { "medium" },
             )
         }
-        val legacyPrimary = prefs.getString("provider", null)
-        prefs.edit()
-            .putString("profiles", JSONArray(migrated.map { it.toJson() }).toString())
-            .putString("primary", migrated.firstOrNull { it.providerId == legacyPrimary }?.id ?: migrated.firstOrNull()?.id)
-            .apply()
+        return migrated
+    }
+
+    private fun voiceScope(id: String, url: String) = "voice:$id:${Endpoints.credentialOrigin(url)}"
+
+    // One edit removes old keys only after every replacement has been sealed.
+    internal fun migrateCredentials(): Boolean = synchronized(prefs) {
+        if (prefs.getBoolean("sealed_v1", false)) return true
+        try {
+            val edit = prefs.edit()
+            val profiles = if (prefs.contains("profiles")) storedProfiles().map(ModelProfile::fromJson)
+                else legacyProfiles().also { all ->
+                    val provider = prefs.getString("provider", null)
+                    edit.putString("primary", all.firstOrNull { it.providerId == provider }?.id ?: all.firstOrNull()?.id)
+                }
+            edit.putString("profiles", JSONArray(profiles.map { it.stored() }).toString())
+            PROVIDERS.forEach { edit.remove("p.${it.id}.key") }
+            for (voice in CLOUD_VOICES) {
+                val prefix = "tts_${voice.id}_"
+                val key = prefs.getString(prefix + "key", null) ?: continue
+                val url = voiceUrl(voice)
+                edit.putString(prefix + "sealed", Credentials.seal(app, voiceScope(voice.id, url), key))
+                edit.remove(prefix + "key")
+            }
+            edit.putBoolean("sealed_v1", true).apply()
+            true
+        } catch (_: Exception) { false }
     }
 
     // ---- Voice ----
@@ -232,11 +273,18 @@ class Settings(context: Context) {
 
     // ---- Cloud voices ----
 
+    private fun voiceUrl(preset: CloudVoicePreset) =
+        if (preset.editableUrl) prefs.getString("tts_${preset.id}_url", "")!!.ifEmpty { preset.defaultBaseUrl } else preset.defaultBaseUrl
+
     fun cloudVoice(id: String): CloudVoiceConfig {
         val preset = CLOUD_VOICES.first { it.id == id }
+        val url = voiceUrl(preset)
+        val box = if (migrateCredentials()) prefs.getString("tts_${id}_sealed", "").orEmpty() else ""
         return CloudVoiceConfig(
             id = id,
-            apiKey = prefs.getString("tts_${id}_key", "")!!.ifEmpty {
+            apiKey = if (box.isNotEmpty()) try {
+                Credentials.open(app, voiceScope(id, url), box)
+            } catch (_: Exception) { "" } else {
                 when (id) {
                     "openai" -> keyFromModels("openai")
                     "gemini" -> keyFromModels("gemini")
@@ -245,17 +293,21 @@ class Settings(context: Context) {
             },
             model = prefs.getString("tts_${id}_model", "")!!.ifEmpty { preset.defaultModel },
             voice = prefs.getString("tts_${id}_voice", null) ?: preset.defaultVoice,
-            baseUrl = if (preset.editableUrl) prefs.getString("tts_${id}_url", "")!!.ifEmpty { preset.defaultBaseUrl } else preset.defaultBaseUrl,
+            baseUrl = url,
         )
     }
 
-    fun saveCloudVoice(c: CloudVoiceConfig) {
+    fun saveCloudVoice(c: CloudVoiceConfig): Boolean {
+        if (!migrateCredentials()) return false
+        val box = try { Credentials.seal(app, voiceScope(c.id, c.baseUrl), c.apiKey.trim()) }
+            catch (_: Exception) { return false }
         prefs.edit()
-            .putString("tts_${c.id}_key", c.apiKey.trim())
+            .putString("tts_${c.id}_sealed", box)
             .putString("tts_${c.id}_model", c.model.trim())
             .putString("tts_${c.id}_voice", c.voice.trim())
             .putString("tts_${c.id}_url", c.baseUrl.trim().trimEnd('/'))
             .apply()
+        return true
     }
 
     /** Re-use the key of an OpenAI or Gemini model the user already added, so they don't have to paste it twice. */

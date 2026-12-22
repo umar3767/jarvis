@@ -258,13 +258,14 @@ class SettingsFragment : Fragment() {
         val id = shownCloud ?: return
         val ui = _ui ?: return
         val preset = CLOUD_VOICES.first { it.id == id }
-        settings.saveCloudVoice(CloudVoiceConfig(
+        val saved = settings.saveCloudVoice(CloudVoiceConfig(
             id = id,
             apiKey = ui.cloudKey.text.toString(),
             model = ui.cloudModel.text.toString().ifBlank { preset.defaultModel },
             voice = ui.cloudVoice.text.toString(),
             baseUrl = if (preset.editableUrl) ui.cloudUrl.text.toString().ifBlank { preset.defaultBaseUrl } else preset.defaultBaseUrl,
         ))
+        if (!saved) Toast.makeText(ui.root.context, "Не удалось сохранить настройки голоса.", Toast.LENGTH_LONG).show()
     }
 
     private fun speedText(v: Float) = getString(R.string.voice_speed, v)

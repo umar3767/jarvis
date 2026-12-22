@@ -151,7 +151,10 @@ class ModelEditActivity : AppCompatActivity() {
 
     private fun save() {
         val profile = current() ?: return
-        settings.saveProfile(profile)
+        if (!settings.saveProfile(profile)) {
+            ui.apiKeyLayout.error = "Не удалось защитить ключ. Профиль не сохранён."
+            return
+        }
         if (ui.primarySwitch.isChecked) settings.primaryId = profile.id
         finish()
     }
