@@ -146,4 +146,32 @@ class GgufDownloaderTest {
         val r = GgufDownloader("http://example.com/model.gguf", File(tmp(), "m.gguf"), retryPauseMs = 10).download()
         assertTrue(r.toString(), r is GgufDownloader.Result.Failed)
     }
+
+    @Test fun missingOrInvalidDigestDoesNotStartTheDownload() {
+        for (hash in listOf(null, "x".repeat(64))) {
+            val server = Server(body, hash)
+            try {
+                val dest = File(tmp(), "m.gguf")
+                val result = GgufDownloader("${server.base}/model.gguf", dest).download()
+                assertTrue(result is GgufDownloader.Result.Failed)
+                assertFalse(dest.exists())
+                assertFalse(server.requests.any { it.startsWith("GET") })
+            } finally { server.close() }
+        }
+    }
+
+    @Test fun legacyLengthMarkerRequiresVerificationButNotAnotherDownload() {
+        val dest = File(tmp(), "m.gguf")
+        dest.writeBytes(body)
+        File(dest.path + ".ok").writeText(dest.length().toString())
+        val server = Server(body, sha(body))
+        try {
+            val download = GgufDownloader("${server.base}/model.gguf", dest)
+            assertFalse(download.isComplete())
+            assertTrue(download.download() is GgufDownloader.Result.Ok)
+            assertTrue(download.isComplete())
+            assertFalse(server.requests.any { it.startsWith("GET") })
+            assertFalse(GgufDownloader("${server.base}/model.gguf", dest, expectedSha256 = "a".repeat(64)).isComplete())
+        } finally { server.close() }
+    }
 }

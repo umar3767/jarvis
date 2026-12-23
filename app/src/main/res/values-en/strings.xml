@@ -131,7 +131,7 @@
     <string name="no_models_hint">Add Claude, OpenAI, or a model running on your own computer with LM Studio or Ollama.</string>
     <string name="add_model">Add model</string>
     <string name="use_backup_models">Использовать резервные локальные модели</string>
-    <string name="backup_models_hint">If the primary model can\'t be reached (offline, out of credit, server down), Jarvis carries on with your other models, top to bottom.</string>
+    <string name="backup_models_hint">Only configured local LM Studio or Ollama servers can be used as backups. Other cloud models are never selected automatically.</string>
     <string name="primary">Primary</string>
     <string name="make_primary">Make primary</string>
     <string name="primary_model">Primary model</string>

@@ -1,21 +1,26 @@
 package com.jarvis.assistant.voice
 
 /**
- * Turns streamed text into pieces that are good to speak: whole sentences, never half of one, and not so short that the
- * voice stutters. Markdown marks are removed because they would be read aloud. Pure logic.
+ * Prefer sentence boundaries. Bound long fragments even when a provider returns a single unbroken token. Pure logic.
  */
 class SentenceChunker(private val minLength: Int = 24, private val maxLength: Int = 240) {
+    init { require(maxLength >= 2 && minLength > 0) }
     private val buf = StringBuilder()
+    private val markdown = Regex("""[*_`#>]+""")
+    private val spaces = Regex("""\s+""")
 
     /** Adds streamed text; returns the complete pieces that are ready to speak now. */
     fun feed(delta: String): List<String> {
-        buf.append(delta)
         val out = ArrayList<String>()
-        while (true) {
-            val cut = nextCut() ?: break
-            val piece = clean(buf.substring(0, cut))
-            buf.delete(0, cut)
-            if (piece.isNotEmpty()) out += piece
+        // A non-streaming provider may hand us its entire response in one delta.
+        for (offset in delta.indices step maxLength) {
+            buf.append(delta, offset, minOf(offset + maxLength, delta.length))
+            while (true) {
+                val cut = nextCut() ?: break
+                val piece = clean(buf.substring(0, cut))
+                buf.delete(0, cut)
+                if (piece.isNotEmpty()) out += piece
+            }
         }
         return out
     }
@@ -31,7 +36,7 @@ class SentenceChunker(private val minLength: Int = 24, private val maxLength: In
 
     private fun nextCut(): Int? {
         // a sentence end followed by whitespace (so "3.5" and "e.g." are not cut), once the piece is long enough
-        for (i in buf.indices) {
+        for (i in 0 until minOf(buf.length, maxLength)) {
             if (!isEnd(buf[i])) continue
             val after = buf.getOrNull(i + 1) ?: break // the next character has not arrived yet
             if (!after.isWhitespace() && buf[i] != '\n') continue
@@ -39,14 +44,15 @@ class SentenceChunker(private val minLength: Int = 24, private val maxLength: In
         }
         if (buf.length > maxLength) {
             // a very long sentence: cut at the last comma or space instead of making the user wait
-            val at = (maxLength downTo minLength).firstOrNull { buf[it] == ',' || buf[it] == ';' } ?: (maxLength downTo minLength).firstOrNull { buf[it] == ' ' }
+            val at = (maxLength - 1 downTo minLength).firstOrNull { buf[it] == ',' || buf[it] == ';' } ?: (maxLength - 1 downTo minLength).firstOrNull { buf[it] == ' ' }
             if (at != null) return at + 1
+            return if (buf[maxLength - 1].isHighSurrogate()) maxLength - 1 else maxLength
         }
         return null
     }
 
     private fun clean(s: String): String =
-        s.replace(Regex("""[*_`#>]+"""), "").replace(Regex("\\s+"), " ").trim()
+        s.replace(markdown, "").replace(spaces, " ").trim()
 }
 
 /**

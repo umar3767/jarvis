@@ -131,6 +131,19 @@ class ScreenshotTest {
     }
 
     @Test
+    @Config(sdk = [34], qualifiers = "ru-rRU-w320dp-h640dp-xhdpi")
+    fun narrowRussianGroqEditor() {
+        ActivityScenario.launch(ModelEditActivity::class.java).use { scenario ->
+            scenario.onActivity { a ->
+                check(a.getString(R.string.groq_catalog) == "Загрузить модели Groq")
+                check(a.findViewById<View>(R.id.catalog).isShown)
+                check(a.findViewById<android.widget.EditText>(R.id.model).text.isBlank())
+                capturePage(a, "groq_ru_narrow")
+            }
+        }
+    }
+
+    @Test
     fun modelEditor() {
         withModels()
         val id = Settings(ctx).profiles().first().id

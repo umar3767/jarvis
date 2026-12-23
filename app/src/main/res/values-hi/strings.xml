@@ -131,7 +131,7 @@
     <string name="no_models_hint">Claude, OpenAI, या अपने कंप्यूटर पर LM Studio या Ollama से चल रहा मॉडल जोड़ें।</string>
     <string name="add_model">मॉडल जोड़ें</string>
     <string name="use_backup_models">बैकअप मॉडल इस्तेमाल करें</string>
-    <string name="backup_models_hint">अगर मुख्य मॉडल तक न पहुंचा जा सके (ऑफ़लाइन, क्रेडिट ख़त्म, सर्वर बंद), तो Jarvis ऊपर से नीचे आपके दूसरे मॉडल के साथ काम जारी रखता है।</string>
+    <string name="backup_models_hint">बैकअप के लिए केवल स्थानीय LM Studio या Ollama सर्वर इस्तेमाल किए जाते हैं। किसी दूसरे क्लाउड मॉडल को अपने आप नहीं चुना जाता।</string>
     <string name="primary">मुख्य</string>
     <string name="make_primary">मुख्य बनाएं</string>
     <string name="primary_model">मुख्य मॉडल</string>

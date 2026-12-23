@@ -112,7 +112,10 @@ class EmbeddedRuntime private constructor(context: Context) {
         Thread({
             try {
                 downloadNow()
+            } catch (_: java.io.IOException) {
+                set(Status(Phase.NO_MODEL, "Не удалось прочитать или сохранить модель. Проверьте свободное место."))
             } finally {
+                downloader = null
                 downloadRunning.set(false)
             }
         }, "jarvis-model-download").apply { isDaemon = true }.start()
@@ -125,21 +128,31 @@ class EmbeddedRuntime private constructor(context: Context) {
     private fun downloadNow() {
         var lastReason = "unknown"
         for (url in RuntimeConfig.MODEL_URLS) {
+            if (settings.aiMode == com.jarvis.assistant.ai.AiMode.OFFLINE ||
+                (!settings.downloadModelOnMobile && Connectivity.isMetered(app))) {
+                set(Status(Phase.NO_MODEL, "Загрузка приостановлена настройками сети."))
+                return
+            }
             val d = GgufDownloader(url, modelFile())
             downloader = d
             var lastPct = -1
             val result = d.download(
                 onProgress = { done, total ->
                     val pct = if (total > 0) (done * 100 / total).toInt() else -1
-                    if (pct != lastPct) { lastPct = pct; set(Status(Phase.DOWNLOADING, "Downloading the on-device model", pct)) }
+                    if (pct != lastPct) {
+                        if (settings.aiMode == com.jarvis.assistant.ai.AiMode.OFFLINE ||
+                            (!settings.downloadModelOnMobile && Connectivity.isMetered(app))) d.cancel()
+                        lastPct = pct
+                        set(Status(Phase.DOWNLOADING, "Загружаю модель", pct))
+                    }
                 },
                 onPhase = { p -> set(Status(Phase.DOWNLOADING, p, lastPct)) },
             )
             when (result) {
                 is GgufDownloader.Result.Ok -> { set(Status(Phase.STOPPED)); return }
-                GgufDownloader.Result.Cancelled -> { set(Status(Phase.NO_MODEL, "Download paused. It will resume where it stopped.")); return }
+                GgufDownloader.Result.Cancelled -> { set(Status(Phase.NO_MODEL, "Загрузка приостановлена. Можно продолжить позже.")); return }
                 is GgufDownloader.Result.Failed -> {
-                    lastReason = result.reason
+                    lastReason = if (result.reason.startsWith("Not enough storage")) "Недостаточно места для модели." else result.reason
                     Log.w(TAG, "download from one source failed: ${result.reason}")
                     if (!result.retryable) break // storage and file-system problems are the same for every source
                 }
@@ -154,7 +167,7 @@ class EmbeddedRuntime private constructor(context: Context) {
     fun ensureRunning(timeoutMs: Long = START_WAIT_MS): Boolean {
         touch()
         if (health() == ServerHealth.State.OK) { if (status.phase != Phase.RUNNING) set(Status(Phase.RUNNING)); return true }
-        val bin = binary() ?: run { set(Status(Phase.NO_BINARY, "This build has no on-device runtime.")); return false }
+        val bin = binary() ?: run { set(Status(Phase.NO_BINARY, "В сборке нет встроенного движка.")); return false }
         if (!hasModel()) { set(Status(Phase.NO_MODEL, status.detail)); return false }
         val child = synchronized(lock) {
             if (owners.isEmpty()) return false

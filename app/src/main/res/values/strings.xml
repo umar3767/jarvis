@@ -131,7 +131,7 @@
     <string name="no_models_hint">Добавьте Claude, OpenAI или собственную модель LM Studio либо Ollama.</string>
     <string name="add_model">Добавить модель</string>
     <string name="use_backup_models">Использовать резервные локальные модели</string>
-    <string name="backup_models_hint">Если основная модель недоступна, JARVIS попробует следующую из настроенных.</string>
+    <string name="backup_models_hint">При недоступности основной модели можно использовать только настроенные локальные серверы LM Studio или Ollama. Автоматического перехода к другой облачной модели нет.</string>
     <string name="primary">Основная</string>
     <string name="make_primary">Сделать основной</string>
     <string name="primary_model">Основная модель</string>

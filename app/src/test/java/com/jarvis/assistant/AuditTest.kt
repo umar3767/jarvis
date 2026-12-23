@@ -99,4 +99,28 @@ class AuditTest {
         stream.onDelta("Поздний ответ.")
         assertEquals(1, spoken.size)
     }
+
+    @Test fun longUnbrokenSpeechCannotExceedTheLimitOrSplitAUnicodePair() {
+        val c = com.jarvis.assistant.voice.SentenceChunker(maxLength = 80)
+        val text = "я" + "🛰".repeat(4000) + "."
+        val output = c.feed("$text ") + listOfNotNull(c.flush())
+        assertEquals(text, output.joinToString(""))
+        assertTrue(output.all { it.length <= 80 && !it.last().isHighSurrogate() && !it.first().isLowSurrogate() })
+    }
+
+    @Test fun concurrentCompletionAndStopHaveOneTerminalOutcome() {
+        val board = com.jarvis.assistant.tasks.TaskBoard({ 0L })
+        val type = com.jarvis.assistant.tasks.TaskType.CHAT
+        val task = board.start(1, "почему", type)
+        val barrier = java.util.concurrent.CyclicBarrier(2)
+        val done = Thread { barrier.await(); board.finish(1, true, "ответ") }
+        done.start()
+        barrier.await()
+        val stopped = requireNotNull(board.cancel(1)).wasRunning
+        done.join(5000)
+        assertFalse(done.isAlive)
+        assertFalse(task.running)
+        assertEquals(stopped, board.isStale(1, 1))
+        assertEquals(if (stopped) null else "ответ", task.summary)
+    }
 }

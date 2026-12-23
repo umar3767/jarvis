@@ -176,9 +176,14 @@ jobs:
         run: |
           from pathlib import Path
           from xml.etree import ElementTree
+          from collections import Counter
 
           for report in Path("app/build/reports").glob("lint-results-*.xml"):
-              for issue in ElementTree.parse(report).findall("issue"):
+              issues = ElementTree.parse(report).findall("issue")
+              levels = Counter(item.get("severity") for item in issues)
+              common = Counter(item.get("id") for item in issues).most_common(5)
+              print(f"::notice::{report.name} {dict(levels)} top={common}")
+              for issue in issues:
                   if issue.get("severity") in ("Error", "Fatal"):
                       print(f"::error::{report.name} {issue.get('id')} {issue.get('message')}")
 
@@ -189,6 +194,7 @@ jobs:
               results = [ElementTree.parse(f).getroot() for f in folder.glob("TEST-*.xml")]
               if not any(int(s.get("tests")) > int(s.get("skipped", 0)) for s in results):
                   raise SystemExit(f"No {edition} unit tests executed")
+              print(f"::notice::{edition} tests={sum(int(s.get('tests')) for s in results)} suites={len(results)}")
               suites.extend(results)
           counts = {key: sum(int(s.get(key, 0)) for s in suites)
                     for key in ("tests", "failures", "errors", "skipped")}
@@ -208,6 +214,7 @@ jobs:
           path: |
             app/build/reports/tests/
             app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
             app/build/test-results/
           if-no-files-found: ignore
 

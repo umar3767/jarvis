@@ -10,8 +10,7 @@ import java.security.MessageDigest
 
 /**
  * Downloads one large model file (a GGUF) safely: checks free storage first, resumes an interrupted download from
- * where it stopped, follows redirects only over HTTPS, and verifies the finished file (size, GGUF header and, when the
- * server publishes it, the SHA-256) before it is put in place. A file that is already complete is never downloaded again.
+ * where it stopped, follows redirects only over HTTPS, and verifies the finished file (size, GGUF header and SHA-256) before it is put in place. A file that is already complete is never downloaded again.
  * No Android classes, so it is unit-tested on the JVM. Call [download] from a background thread.
  */
 class GgufDownloader(
@@ -40,20 +39,34 @@ class GgufDownloader(
     private val part = File(dest.path + ".part")
     private val marker = File(dest.path + ".ok")
 
-    /** True when [dest] was fully downloaded and verified earlier (and nothing has changed it since). */
-    fun isComplete(): Boolean =
-        dest.isFile && marker.isFile && marker.readText().trim() == "${dest.length()}" &&
+    /** Quick local check. Older length-only markers have no proof that a digest was checked. */
+    fun isComplete(): Boolean {
+        if (!dest.isFile || !marker.isFile || marker.length() !in 1..128) return false
+        val saved = try { marker.readText().trim() } catch (_: IOException) { return false }
+        val sha = saved.substringAfterLast(' ')
+        return SHA.matches(sha) && saved == stamp(sha) &&
+            (expectedSha256 == null || expectedSha256.equals(sha, ignoreCase = true)) &&
             (expectedSize == null || dest.length() == expectedSize) && hasGgufHeader(dest)
+    }
+
+    private fun stamp(sha: String) = "${dest.length()} ${dest.lastModified()} $sha"
 
     fun download(onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }, onPhase: (String) -> Unit = {}): Result {
-        cancelled = false
+        if (cancelled) return Result.Cancelled
         if (isComplete()) return Result.Ok(dest, alreadyPresent = true)
         dest.absoluteFile.parentFile?.mkdirs()
 
-        onPhase("Checking the download")
-        val remote = try { fetchRemote() } catch (e: IOException) { return Result.Failed("Can't reach the download server: ${e.message}", true) }
-        val total = expectedSize ?: remote.size ?: return Result.Failed("The server did not say how big the file is.", true)
-        val sha = (expectedSha256 ?: remote.sha256)?.lowercase()
+        onPhase("Проверяю параметры модели")
+        val remote = try { fetchRemote() } catch (_: IOException) { return Result.Failed("Сервер модели недоступен.", true) }
+        val total = (expectedSize ?: remote.size)?.takeIf { it in 4..(Long.MAX_VALUE - SPACE_MARGIN) }
+            ?: return Result.Failed("Некорректный размер модели.", true)
+        val sha = (expectedSha256 ?: remote.sha256)?.lowercase()?.takeIf { SHA.matches(it) }
+            ?: return Result.Failed("Сервер не предоставил SHA-256 модели.", true)
+        if (dest.isFile && dest.length() == total && hasGgufHeader(dest) && sha256Of(dest) == sha) {
+            if (cancelled) return Result.Cancelled
+            marker.writeText(stamp(sha))
+            return Result.Ok(dest, alreadyPresent = true)
+        }
 
         val have = if (part.isFile) part.length() else 0L
         if (have > total) part.delete()
@@ -63,39 +76,37 @@ class GgufDownloader(
         }
 
         var attempt = 0
-        var lastError = "unknown error"
         while (attempt < maxAttempts) {
             if (cancelled) return Result.Cancelled
             attempt++
-            onPhase("Downloading")
+            onPhase("Загружаю модель")
             try {
                 if (!fetchInto(part, total, onProgress)) return Result.Cancelled
                 break
-            } catch (e: IOException) {
-                lastError = e.message ?: e.javaClass.simpleName
-                if (attempt >= maxAttempts) return Result.Failed("The download was interrupted ($lastError). It will resume from where it stopped.", true)
-                onPhase("Connection lost, retrying")
+            } catch (_: IOException) {
+                if (attempt >= maxAttempts) return Result.Failed("Загрузка прервана. Продолжите позже.", true)
+                onPhase("Восстанавливаю соединение")
                 if (!pause(retryPauseMs * attempt)) return Result.Cancelled
             }
         }
 
-        onPhase("Verifying")
+        onPhase("Проверяю модель")
         onProgress(total, total)
         if (part.length() != total) {
             part.delete()
-            return Result.Failed("The downloaded file has the wrong size.", true)
+            return Result.Failed("Неверный размер файла модели.", true)
         }
         if (!hasGgufHeader(part)) {
             part.delete()
-            return Result.Failed("The downloaded file is not a model file.", true)
+            return Result.Failed("Неверный формат модели.", true)
         }
-        if (sha != null && sha256Of(part) != sha) {
+        if (sha256Of(part) != sha) {
             part.delete()
-            return Result.Failed("The downloaded file is corrupted (checksum mismatch). Please try again.", true)
+            return Result.Failed("SHA-256 модели не совпадает. Повторите загрузку.", true)
         }
-        if (dest.exists() && !dest.delete()) return Result.Failed("Could not replace the old model file.", false)
-        if (!part.renameTo(dest)) return Result.Failed("Could not save the model file.", false)
-        marker.writeText("${dest.length()}")
+        if (cancelled) return Result.Cancelled
+        if (!part.renameTo(dest)) return Result.Failed("Не удалось сохранить модель.", false)
+        marker.writeText(stamp(sha))
         return Result.Ok(dest, alreadyPresent = false)
     }
 
@@ -139,7 +150,7 @@ class GgufDownloader(
             first.readTimeout = readTimeoutMs
             first.requestMethod = "HEAD"
             first.setRequestProperty("User-Agent", "JarvisAssistant")
-            first.responseCode
+            if (first.responseCode !in 200..399) throw IOException("Invalid model response")
             size = first.getHeaderField("X-Linked-Size")?.toLongOrNull()
             sha = first.getHeaderField("X-Linked-ETag")?.trim('"', ' ')?.takeIf { it.length == 64 }
         } finally {
@@ -169,7 +180,7 @@ class GgufDownloader(
             else if (code != 200 && code != 206) throw IOException("The server answered $code")
             if (code == 206) {
                 val start = c.getHeaderField("Content-Range")?.substringAfter("bytes ")?.substringBefore('-')?.trim()?.toLongOrNull()
-                if (start != null && start != done) throw IOException("The server resumed from the wrong place")
+                if (start != done) throw IOException("The server resumed from the wrong place")
             }
             RandomAccessFile(target, "rw").use { out ->
                 out.seek(done)
@@ -180,6 +191,7 @@ class GgufDownloader(
                         if (cancelled) return false
                         val n = input.read(buf)
                         if (n < 0) break
+                        if (n > total - done) throw IOException("Model exceeds announced size")
                         out.write(buf, 0, n)
                         done += n
                         if (done - lastReport >= 256 * 1024 || done == total) { lastReport = done; onProgress(done, total) }
@@ -204,6 +216,7 @@ class GgufDownloader(
     }
 
     companion object {
+        private val SHA = Regex("[0-9a-f]{64}")
         private const val MAX_REDIRECTS = 6
         private const val SPACE_MARGIN = 64L * 1024 * 1024
 

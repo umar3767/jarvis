@@ -1081,16 +1081,16 @@ class JarvisService : Service() {
     /** Shows and speaks the result of task [id], unless the user interrupted it meanwhile. */
     private fun deliver(task: String, id: Int, result0: AgentResult, keepInHistory: Boolean, via: String, publicReply: Boolean = false) {
         if (destroyed || isStale(id)) return
-        cancelAck()
-        val tracked = board.get(id)
+        val tracked = board.get(id)?.takeIf { it.running } ?: return
+        if (id == taskId) cancelAck()
         board.finish(id, result0.success, result0.summary)
         if (!result0.success && via == "model") history.step(id, result0.summary)
         history.finish(id, if (result0.success) "Completed" else "Failed")
         when {
             // Finished while the user moved on: say so when Jarvis is free, without taking over the conversation.
-            tracked?.background == true -> { announceBackground(tracked.text, result0); return }
+            tracked.background -> { announceBackground(tracked.text, result0); return }
             // An instant command that ran next to a longer task: answer it briefly; the longer task is still in front.
-            tracked?.type == TaskType.INSTANT && board.foreground() != null -> { say(result0.summary, interruptible = true, local = via != "model", public = publicReply); return }
+            tracked.type == TaskType.INSTANT && board.foreground() != null -> { say(result0.summary, interruptible = true, local = via != "model", public = publicReply); return }
             // The user is talking to Jarvis right now: do not talk over them. Spoken afterwards, or dropped if they say something new.
             state == State.LISTENING_COMMAND -> { heldDelivery = { deliverNow(task, id, result0, keepInHistory, via, publicReply) }; return }
         }

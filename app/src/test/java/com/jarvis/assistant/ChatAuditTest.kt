@@ -65,4 +65,19 @@ class ChatAuditTest {
             assertTrue(runCatching { session(reply, tools).send("нажми", emptyList()) }.isFailure)
         }
     }
+
+    @Test fun timedOutChatDoesNotReplayOrLeakAnException() {
+        var attempts = 0
+        val client = OkHttpClient.Builder().addInterceptor {
+            attempts++
+            throw java.net.SocketTimeoutException("private-fixture")
+        }.build()
+        val config = ProviderConfig(preset, preset.defaultBaseUrl, "fixture", "fixture", "", client)
+        val chat = OpenAiCompatibleSession(config, "test", emptyList())
+        val error = assertThrows(java.net.SocketTimeoutException::class.java) {
+            chat.send("Привет", emptyList()) { fail("No text expected") }
+        }
+        assertEquals(1, attempts)
+        assertEquals("Время ожидания ответа истекло.", Llm.failure(error))
+    }
 }
