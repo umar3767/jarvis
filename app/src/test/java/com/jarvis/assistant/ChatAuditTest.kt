@@ -66,6 +66,17 @@ class ChatAuditTest {
         }
     }
 
+    @Test fun malformedSuccessCannotExecuteToolsOrSpeakMetadata() {
+        val tools = listOf(ToolSpec("tap", "test", JSONObject()))
+        val call = """{"type":"other","function":{"name":"tap","arguments":"{}"}}"""
+        for (message in listOf("""{"content":{"text":"private"}}""", """{"tool_calls":{}}""", """{"tool_calls":[$call]}""")) {
+            val json = """{"choices":[{"message":$message}]}"""
+            assertThrows(IOException::class.java) { session(json, tools).send("нажми", emptyList()) }
+        }
+        val error = """{"error":{},"choices":[{"message":{"content":"OK"}}]}"""
+        assertThrows(IOException::class.java) { session(error, tools).send("нажми", emptyList()) }
+    }
+
     @Test fun timedOutChatDoesNotReplayOrLeakAnException() {
         var attempts = 0
         val client = OkHttpClient.Builder().addInterceptor {

@@ -65,7 +65,8 @@ internal data class MessagePlan(
             return try {
                 val named = namedDate.matchEntire(raw) ?: return LocalDate.parse(raw) to true
                 val (month, number, year) = named.destructured
-                val date = LocalDate.of(year.toIntOrNull() ?: today.year, Month.valueOf(month.uppercase(Locale.ROOT)), number.toInt())
+                val parsedMonth = Month.entries.firstOrNull { it.name.equals(month, true) } ?: return null to false
+                val date = LocalDate.of(year.toIntOrNull() ?: today.year, parsedMonth, number.toIntOrNull() ?: return null to false)
                 (if (year.isEmpty() && date < today) date.plusYears(1) else date) to year.isNotEmpty()
             } catch (_: DateTimeException) { null to false }
         }

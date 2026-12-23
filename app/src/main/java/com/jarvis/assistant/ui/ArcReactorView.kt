@@ -15,7 +15,7 @@ import kotlin.math.sin
 
 /** GALLERY, design/reference.html art(2), in its original 200 × 200 coordinate system. */
 class ArcReactorView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
-    enum class Mode { OFF, IDLE, LISTENING, WORKING }
+    enum class Mode { OFF, IDLE, LISTENING, WORKING, SPEAKING }
     var mode = Mode.OFF
         set(value) { if (field != value) { field = value; updateMotion() } }
     var animate = true
@@ -41,16 +41,16 @@ class ArcReactorView @JvmOverloads constructor(context: Context, attrs: Attribut
     }
 
     private fun updateMotion(visible: Boolean = isShown && windowVisibility == VISIBLE) {
-        val active = mode == Mode.LISTENING || mode == Mode.WORKING
+        val active = mode == Mode.LISTENING || mode == Mode.WORKING || mode == Mode.SPEAKING
         val play = visible && active && animate && ValueAnimator.areAnimatorsEnabled() &&
-            !context.getSystemService(PowerManager::class.java).isPowerSaveMode
+            context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == false
         if (play && !pulse.isStarted) pulse.start()
         if (!play) pulse.cancel()
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
-        val zoom = if (pulse.isStarted) pulse.animatedValue as Float else 1f
+        val zoom = if (pulse.isStarted) pulse.animatedValue as? Float ?: 1f else 1f
         val scale = min(width, height) * zoom / 200f
         canvas.save()
         canvas.translate(width / 2f, height / 2f)

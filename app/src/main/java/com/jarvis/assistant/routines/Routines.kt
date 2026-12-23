@@ -34,9 +34,10 @@ sealed interface RoutineStep {
 
     companion object {
         fun read(o: JSONObject): RoutineStep = when {
-            o.has("volume") -> Volume(o.getInt("volume"))
-            o.has("timer") -> Timer(o.getInt("timer"))
-            else -> App(o.getString("label"), o.getString("package"))
+            o.length() == 1 && o.has("volume") -> Volume(o.get("volume") as Int)
+            o.length() == 1 && o.has("timer") -> Timer(o.get("timer") as Int)
+            o.length() == 2 -> App(o.get("label") as String, o.get("package") as String)
+            else -> throw IllegalArgumentException("Invalid routine step")
         }
     }
 }
@@ -52,7 +53,11 @@ data class Routine(val id: String, val name: String, val steps: List<RoutineStep
         fun create() = Routine(UUID.randomUUID().toString(), "", emptyList())
         fun read(o: JSONObject): Routine {
             val a = o.getJSONArray("steps")
-            return Routine(o.getString("id"), o.getString("name"), List(a.length()) { RoutineStep.read(a.getJSONObject(it)) })
+            require(a.length() in 1..MAX_STEPS)
+            val name = o.get("name") as String
+            val id = o.get("id") as String
+            require(id.isNotBlank() && key(name).isNotEmpty() && name.length <= MAX_NAME)
+            return Routine(id, name, List(a.length()) { RoutineStep.read(a.getJSONObject(it)) })
         }
         fun key(text: String) = text.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{M}\\p{N}]+"), " ").trim()
     }
@@ -61,16 +66,25 @@ data class Routine(val id: String, val name: String, val steps: List<RoutineStep
 class RoutineStore(context: Context) {
     private val prefs = context.getSharedPreferences("personal_routines", Context.MODE_PRIVATE)
 
-    fun all(): List<Routine> {
-        val saved = prefs.getString("items", null) ?: return listOf(Routine.study)
-        val a = JSONArray(saved)
-        return List(a.length()) { Routine.read(a.getJSONObject(it)) }
-    }
+    fun all(): List<Routine> = read().orEmpty()
+
+    // Never execute a partial sequence or rewrite malformed storage.
+    private fun read(): List<Routine>? = try {
+        val saved = prefs.getString("items", null)
+        if (saved == null) listOf(Routine.study) else {
+            val a = JSONArray(saved)
+            val items = List(a.length()) { Routine.read(a.getJSONObject(it)) }
+            require(items.distinctBy { it.id }.size == items.size && items.distinctBy { Routine.key(it.name) }.size == items.size)
+            items
+        }
+    } catch (_: org.json.JSONException) { null }
+      catch (_: IllegalArgumentException) { null }
+      catch (_: ClassCastException) { null }
 
     fun save(routine: Routine): Boolean = synchronized(prefs) {
         val name = Routine.key(routine.name)
         require(name.isNotEmpty() && routine.name.length <= Routine.MAX_NAME && routine.steps.size in 1..Routine.MAX_STEPS)
-        val saved = all().toMutableList()
+        val saved = read()?.toMutableList() ?: return false
         if (saved.any { it.id != routine.id && Routine.key(it.name) == name }) return false
         val index = saved.indexOfFirst { it.id == routine.id }
         if (index < 0) saved.add(routine) else saved[index] = routine
@@ -78,7 +92,7 @@ class RoutineStore(context: Context) {
         true
     }
 
-    fun delete(id: String) = synchronized(prefs) { write(all().filterNot { it.id == id }) }
+    fun delete(id: String) = synchronized(prefs) { read()?.let { write(it.filterNot { item -> item.id == id }) } }
 
     private fun write(items: List<Routine>) {
         val a = JSONArray()

@@ -49,7 +49,7 @@ class OnboardingActivity : AppCompatActivity() {
         setContentView(ui.root)
         ui.root.padForSystemBars()
         settings = Settings(this)
-        step = savedInstanceState?.getString("step")?.let { Step.valueOf(it) } ?: Step.WELCOME
+        step = steps.firstOrNull { it.name == savedInstanceState?.getString("step") } ?: Step.WELCOME
         ui.heading.setContent {
             val index = steps.indexOf(step)
             Column {

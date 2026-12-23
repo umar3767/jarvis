@@ -144,8 +144,9 @@ class SentenceChunkerTest {
         val catalog = com.jarvis.assistant.ai.GroqCatalog
         assertEquals(listOf("openai/gpt-oss-120b"), catalog.parse("""{"data":[
             {"id":"openai/gpt-oss-120b"},{"id":"openai/gpt-oss-120b"},{"id":"llama-guard-3"},
-            {"id":"llama-3","active":false},{"id":"qwen-tts"},{"id":"whisper-large"},
+            {"id":"llama-4","active":"oops"},{"id":"llama-3","active":false},{"id":"qwen-tts"},{"id":"whisper-large"},
             {"id":"openai/gpt-oss-safeguard-20b"},{"id":"qwen bad"}]}"""))
+        assertTrue(runCatching { catalog.parse("""{"error":{},"data":[]}""") }.isFailure)
         assertTrue(catalog.parse("""{"data":[]}""").isEmpty())
         assertTrue(runCatching { catalog.parse("{}") }.isFailure)
     }

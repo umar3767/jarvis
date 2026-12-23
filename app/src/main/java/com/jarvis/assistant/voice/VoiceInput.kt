@@ -142,7 +142,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
      * "Jarvis" or "stop"). [bargeIn] runs on the main thread when they do, with stop = true if they
      * just said "stop"; otherwise the words they said are waiting for the next [listenForCommand].
      */
-    fun listenWhileSpeaking(spoken: String, bargeIn: (stop: Boolean) -> Unit) {
+    @Synchronized fun listenWhileSpeaking(spoken: String, bargeIn: (stop: Boolean) -> Unit) {
         onBargeIn = bargeIn
         val tokens = words(spoken)
         val custom = customWakePhrase
@@ -153,7 +153,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         muted = false
     }
 
-    fun stopListeningWhileSpeaking() {
+    @Synchronized fun stopListeningWhileSpeaking() {
         speakingWords = null
         onBargeIn = null
     }
@@ -291,6 +291,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
      * within [silenceTimeoutMs]. Requires the speech model ([canTranscribe]).
      */
     fun listenForCommand(silenceTimeoutMs: Long = 7000, onResult: (String?) -> Unit) {
+        if (released) { onResult(null); return }
         val asr = recognizer ?: run { onResult(null); return }
         synchronized(lock) {
             command?.stream?.release()
@@ -555,10 +556,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         while (sinceSpeaking.size > 30) sinceSpeaking.removeFirst() // 3 s
         if (!speakingSaysStop && heardStop(samples)) {
             noteEcho("stop [keyword]")
-            val callback = onBargeIn
-            speakingWords = null
-            onBargeIn = null
-            if (callback != null) main.post { if (!released) callback(true) }
+            dispatchStop(spoken)
             return true
         }
         val stream = echoStream ?: asr.createStream("").also { echoStream = it }
@@ -575,25 +573,34 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         }
         noteEcho("interrupt")
         if (RussianStop.matches(heard)) {
-            val callback = onBargeIn
-            stopListeningWhileSpeaking()
-            if (callback != null) main.post { if (!released) callback(true) }
+            dispatchStop(spoken)
             return true
         }
-        val callback = onBargeIn
+        val callback = takeInterruption(spoken) ?: return true
         synchronized(lock) {
             afterWake.clear()
             afterWake.addAll(sinceSpeaking) // what they've said so far (with some of Jarvis's echo, stripped later)
             capturing = true
             echoToStrip = spoken
         }
-        speakingWords = null
-        onBargeIn = null
         speechSinceWake = true
         main.post {
-            if (!released && !muted && callback != null) callback(false) else discardCapture()
+            if (!released && !muted && speakingWords == null) callback(false) else discardCapture()
         }
         return true
+    }
+
+    // A new utterance may have started on main while native decoding was in progress.
+    @Synchronized private fun takeInterruption(spoken: Set<String>): ((Boolean) -> Unit)? {
+        if (speakingWords !== spoken) return null
+        val callback = onBargeIn
+        stopListeningWhileSpeaking()
+        return callback
+    }
+
+    private fun dispatchStop(spoken: Set<String>) {
+        val callback = takeInterruption(spoken) ?: return
+        main.post { if (!released) callback(true) }
     }
 
     private fun noteEcho(event: String) = synchronized(echoLog) {
@@ -694,7 +701,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
 
         private fun soundsLikeStop(ws: List<String>): Boolean {
             return ws.withIndex().any { (i, w) ->
-                w.startsWith("стоп") || w.startsWith("отмен") || w.startsWith("st") && w.length >= 3 && w[2] in "aeiouy" ||               // stop, stock, start, story, step
+                w.startsWith("стоп") || w.startsWith("отмен") || w.startsWith("останов") || w.startsWith("st") && w.length >= 3 && w[2] in "aeiouy" ||               // stop, stock, start, story, step
                     w.startsWith("top") ||                                                  // top
                     (i > 0 && ws[i - 1].endsWith("s") && w.startsWith("to") && w.length <= 4) // "its top", "bus too"
             }
@@ -708,6 +715,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         /** Whether [heard] is someone talking over Jarvis, rather than Jarvis hearing itself say [spoken]. */
         fun isBargeIn(heard: String, spoken: Set<String>): Boolean {
             val foreign = words(heard).filter { w -> !isEcho(w, spoken) }
+            if (RussianStop.matches(heard) && foreign.isNotEmpty() && !soundsLikeStop(spoken.toList())) return true
             if (foreign.any { it in STOP_WORDS }) return true
             if (foreign.count { w -> w.length >= 3 && w.any { it in 'а'..'я' } } >= 2) return true
             return foreign.count { it.length >= 2 } >= 3

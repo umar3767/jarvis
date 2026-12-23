@@ -21,7 +21,10 @@ internal object GroqCatalog {
 
     fun fetch(call: okhttp3.Call) = call.execute().use { response ->
         if (!response.isSuccessful) throw IOException("HTTP ${response.code} from Groq")
-        parse(response.peekBody(512 * 1024).string())
+        response.peekBody(512 * 1024 + 1).use {
+            if (it.contentLength() > 512 * 1024) throw IOException("Oversized catalog")
+            parse(it.string())
+        }
     }
 
     // The listing lacks a uniform capabilities field. Unknown families remain available by manual ID.
@@ -29,12 +32,15 @@ internal object GroqCatalog {
     private val chat = Regex("llama|gpt-oss|qwen|gemma|mixtral|mistral|kimi|deepseek|allam|jais")
     private val excluded = Regex("guard|safety|whisper|tts|speech|audio|embed|moderation|rerank|orpheus|prompt-guard")
     fun parse(json: String): List<String> {
-        val data = JSONObject(json).getJSONArray("data")
+        val root = JSONObject(json)
+        if (!root.isNull("error")) throw IOException("Groq catalog error")
+        val data = root.getJSONArray("data")
         return (0 until data.length()).mapNotNull { i ->
             val item = data.optJSONObject(i) ?: return@mapNotNull null
-            val id = item.optString("id")
+            if (item.has("active") && item.opt("active") != true) return@mapNotNull null
+            val id = item.opt("id") as? String ?: return@mapNotNull null
             val name = id.lowercase()
-            id.takeIf { item.optBoolean("active", true) && idPattern.matches(id) &&
+            id.takeIf { idPattern.matches(id) &&
                 chat.containsMatchIn(name) && !excluded.containsMatchIn(name) }
         }.distinct().sorted()
     }

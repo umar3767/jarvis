@@ -83,7 +83,9 @@ class EmbeddedRuntime private constructor(context: Context) {
 
     fun baseUrl(): String = "http://localhost/v1"
 
-    @Synchronized fun apiKey(): String = settings.runtimeApiKey.ifBlank { RuntimeConfig.newApiKey().also { settings.runtimeApiKey = it } }
+    // The socket and server lifetime are process-local. Never persist a bearer token.
+    private val processKey by lazy { RuntimeConfig.newApiKey() }
+    fun apiKey(): String = processKey
 
     /** Marks the runtime as in use now, so the idle timer starts over. */
     fun touch() {
@@ -172,7 +174,7 @@ class EmbeddedRuntime private constructor(context: Context) {
         val child = synchronized(lock) {
             if (owners.isEmpty()) return false
             if (RuntimePolicy.giveUp(crashes)) {
-                set(Status(Phase.FAILED, "The on-device model keeps crashing. See ${logFile().name} in the app's files."))
+                set(Status(Phase.FAILED, "Локальная модель неоднократно завершала работу. Проверьте модель и доступную память."))
                 return false
             }
             process?.takeIf { it.isAlive } ?: spawn(bin) ?: return false
@@ -205,18 +207,18 @@ class EmbeddedRuntime private constructor(context: Context) {
             modelFile().path, socket.path, apiKey(), RuntimeConfig.threadsFor(Runtime.getRuntime().availableProcessors()),
         )
         return try {
-            val pb = ProcessBuilder(cmd).redirectErrorStream(true).directory(app.filesDir)
+            // Native stdout/stderr can contain prompts or command-line credentials.
+            val pb = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(File("/dev/null")).directory(app.filesDir)
             pb.environment()["LD_LIBRARY_PATH"] = app.applicationInfo.nativeLibraryDir
             val p = pb.start()
             socketFile = socket
             process = p
-            drainToLog(p)
             startSupervisor()
             p
         } catch (e: Exception) {
-            Log.e(TAG, "could not start the on-device runtime", e)
+            Log.e(TAG, "could not start the on-device runtime: ${e.javaClass.simpleName}")
             crashes++
-            set(Status(Phase.FAILED, "Could not start the on-device model: ${e.message}"))
+            set(Status(Phase.FAILED, "Не удалось запустить локальную модель (${e.javaClass.simpleName})."))
             null
         }
     }
@@ -236,7 +238,7 @@ class EmbeddedRuntime private constructor(context: Context) {
                 }
                 if (process?.isAlive != true) {
                     crashes++
-                    set(Status(Phase.FAILED, "The on-device model stopped while starting. ${lastLogLine()}"))
+                    set(Status(Phase.FAILED, "Локальная модель остановилась при запуске."))
                     return false
                 }
                 Thread.sleep(300)
@@ -299,23 +301,6 @@ class EmbeddedRuntime private constructor(context: Context) {
     }
 
     // ---- bookkeeping ----
-
-    private fun logFile() = File(app.filesDir, "llama.log")
-
-    private fun lastLogLine(): String = runCatching { logFile().readLines().lastOrNull { it.isNotBlank() }.orEmpty().take(160) }.getOrDefault("")
-
-    private fun drainToLog(p: Process) {
-        Thread({
-            try {
-                val log = logFile()
-                if (log.length() > 1_000_000) log.renameTo(File(log.path + ".1"))
-                log.appendText("--- start ${java.util.Date()} ---\n")
-                p.inputStream.bufferedReader().useLines { lines -> lines.forEach { log.appendText(it + "\n") } }
-            } catch (_: Exception) {
-                // process ended
-            }
-        }, "jarvis-runtime-log").apply { isDaemon = true; start() }
-    }
 
     companion object {
         private const val TAG = "EmbeddedRuntime"

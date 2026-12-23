@@ -44,6 +44,17 @@ class ModelDownloaderTest {
         assertFalse("staging cleaned up", File(tmp.root, "kokoro.new").exists())
     }
 
+    @Test fun interruptedInstallRecoversWorkingDirectoryAndRejectsEmptyReplacement() {
+        val backup = tmp.newFolder("asr-ru.previous")
+        backup.resolve("tokens.txt").writeText("original")
+        ModelDownloader.recover(tmp.root)
+        val target = File(tmp.root, "asr-ru")
+        assertEquals("original", target.resolve("tokens.txt").readText())
+        val empty = tarBz2("top/" to null)
+        assertTrue(runCatching { ModelDownloader.unpack(empty, target, ModelDownloader::openTarBz2) }.isFailure)
+        assertEquals("original", target.resolve("tokens.txt").readText())
+    }
+
     @Test
     fun rejectsPathTraversal() {
         val archive = tarBz2("top/../../evil.txt" to "x")

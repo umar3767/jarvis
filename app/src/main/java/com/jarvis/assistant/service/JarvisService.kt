@@ -361,6 +361,7 @@ class JarvisService : Service() {
         lastTask = null
         lastResult = null
         status = "Выключен"
+        com.jarvis.assistant.CrashReporter.record(phase)
         statusListener?.invoke(status)
         JarvisAccessibilityService.instance?.bubble?.refresh()
         cancelled = true
@@ -1337,6 +1338,7 @@ class JarvisService : Service() {
             State.WORKING -> Phase.WORKING
         }
         if (!settings.textOnly) runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(text)) }
+        com.jarvis.assistant.CrashReporter.record(phase)
         statusListener?.invoke(text)
         JarvisAccessibilityService.instance?.bubble?.refresh()
     }

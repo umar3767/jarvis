@@ -3,9 +3,16 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      assets:
+        description: 'Signed APK transfer manifest (JSON), empty to build from release secrets'
+        type: string
+        required: false
 
 permissions:
   contents: write
+  actions: read
 
 env:
   LLAMA_CPP_REF: b12099
@@ -14,7 +21,14 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      - name: Require successful CI for the exact source revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" \
+            --jq '.workflow_runs[] | select(.head_branch=="master" and (.event=="push" or .event=="workflow_dispatch")) | .id' | grep -E '^[0-9]+$'
       - name: Require release signing
+        if: inputs.assets == ''
         env:
           HAVE_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
           HAVE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD != '' }}
@@ -25,77 +39,88 @@ jobs:
           [[ "$HAVE_KEYSTORE" == true && "$HAVE_PASSWORD" == true && "$HAVE_ALIAS" == true && "$HAVE_KEY_PASSWORD" == true ]]
           [[ "$SIGNER_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        if: inputs.assets == ''
 
       - name: Restore on-device model runtimes
         id: llama-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: inputs.assets == ''
         with:
           path: app/src/main/jniLibs/*/libllama_server.so
           key: llama-server-three-abis-${{ env.LLAMA_CPP_REF }}-${{ hashFiles('scripts/build-llama-android.sh') }}
 
       - name: Build on-device model runtimes
         id: llama-build
-        if: steps.llama-cache.outputs.cache-hit != 'true'
+        if: inputs.assets == '' && steps.llama-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: bash scripts/build-llama-android.sh
 
       - name: Cache completed native builds
         if: steps.llama-build.outcome == 'success'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: app/src/main/jniLibs/*/libllama_server.so
           key: ${{ steps.llama-cache.outputs.cache-primary-key }}
 
-      - name: Run tests
-        run: ./gradlew testFullDebugUnitTest
-
-      - name: Build signed release APK
+      - name: Build signed releases with repository credentials
+        if: inputs.assets == ''
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           JARVIS_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           JARVIS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           JARVIS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          JARVIS_KEYSTORE="$RUNNER_TEMP/release.jks" ./gradlew assembleFullRelease
-          python3 scripts/check-apk-abis.py release full
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            cp "app/build/outputs/apk/full/release/app-full-${abi}-release.apk" "Jarvis-${GITHUB_REF_NAME}-${abi}.apk"
+          JARVIS_KEYSTORE="$RUNNER_TEMP/release.jks" ./gradlew --no-daemon assembleRelease
+          python3 scripts/check-apk-abis.py release
+          for f in full lite; do
+            cp "app/build/outputs/apk/$f/release/app-$f-arm64-v8a-release.apk" "JARVIS-${f^}-ARM64.apk"
+            cp "app/build/outputs/apk/$f/release/app-$f-universal-release.apk" "JARVIS-${f^}-Universal.apk"
           done
-          cp app/build/outputs/apk/full/release/app-full-universal-release.apk "Jarvis-${GITHUB_REF_NAME}.apk"
+
+      - name: Receive externally signed APKs without committing binaries or transferring the key
+        if: inputs.assets != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSETS: ${{ inputs.assets }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/master ]]
+          python3 scripts/receive-release.py
 
       - name: Verify every public APK
         env:
-          SIGNER_SHA256: ${{ vars.RELEASE_SIGNER_SHA256 }}
+          SIGNER_SHA256: ${{ vars.RELEASE_SIGNER_SHA256 || '41644a00a874121e1710c5795492982af723a845e2746d5ce55c8e5de2f47f98' }}
         run: |
-          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          echo "apksigner from $build_tools"
-          for apk in Jarvis-"${GITHUB_REF_NAME}"*.apk; do
-            echo "== $apk"
-            certificates="$("$build_tools/apksigner" verify --print-certs "$apk")"
-            digest="$(sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' <<< "$certificates" | sort -u)"
-            if [[ "${digest,,}" != "${SIGNER_SHA256,,}" ]]; then
-              echo "$certificates"
-              echo "::error::$apk is signed by '$digest', expected RELEASE_SIGNER_SHA256"
-              exit 1
-            fi
-            debuggable="$("$build_tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -c 'android:debuggable.*=true' || true)"
-            if [[ "$debuggable" != 0 ]]; then
-              echo "::error::$apk is debuggable"
-              exit 1
-            fi
-            echo "signer ok, not debuggable"
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          for apk in JARVIS-{Lite,Full}-{ARM64,Universal}.apk; do
+            certs="$("$tools/apksigner" verify --print-certs "$apk")"
+            digest="$(sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' <<< "$certs" | sort -u)"
+            [[ "${digest,,}" == "${SIGNER_SHA256,,}" ]]
+            info="$("$tools/aapt2" dump badging "$apk")"
+            ! grep -q '^application-debuggable' <<< "$info" || exit 1
+            id=com.jarvis.assistant
+            if [[ "$apk" == *Lite* ]]; then id+=.lite; fi
+            grep -F "package: name='$id' versionCode='2' versionName='0.1.1'" <<< "$info"
+            "$tools/zipalign" -c 4 "$apk"
           done
+          sha256sum JARVIS-*.apk | tee SHA256SUMS
 
-      - name: Publish release
+      - name: Create draft for final asset review
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Jarvis-"${GITHUB_REF_NAME}"*.apk --title "Jarvis $GITHUB_REF_NAME" --generate-notes
+        run: |
+          [[ "$GITHUB_REF_NAME" == master || "$GITHUB_REF_NAME" == v0.1.1 ]]
+          gh release create v0.1.1 --draft --target "$GITHUB_SHA" --title "JARVIS 0.1.1" \
+            --notes "Revision $GITHUB_SHA" JARVIS-*.apk SHA256SUMS

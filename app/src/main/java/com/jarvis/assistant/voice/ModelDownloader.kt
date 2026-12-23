@@ -89,29 +89,50 @@ object ModelDownloader {
         progress(100)
     }
 
+    /** A killed process may have moved the working model but not yet installed its replacement. */
+    internal fun recover(files: File) {
+        for (name in listOf("asr", "kws", "kokoro", "asr-ru", "piper-ru")) {
+            val previous = File(files, "$name.previous")
+            val target = File(files, name)
+            if (previous.isDirectory && !target.exists() && !previous.renameTo(target))
+                android.util.Log.w("ModelDownloader", "Model recovery deferred")
+        }
+    }
+
     /** Unpacks [file] into [target], dropping the archive's top-level folder. */
     internal fun unpack(file: File, target: File, open: (InputStream) -> ArchiveInputStream<*>) {
         // Unpack next to the target, then swap in, so a failed unpack never leaves a half-installed model.
-        val staging = File(target.parentFile, target.name + ".new").apply { deleteRecursively(); mkdirs() }
+        val staging = File(target.parentFile, target.name + ".new")
+        if (!staging.deleteRecursively() || !staging.mkdirs()) throw IOException("Could not prepare staging directory")
         val root = staging.canonicalPath + File.separator
         try {
-            open(file.inputStream()).use { archive ->
-                while (true) {
-                    val entry = archive.nextEntry ?: break
-                    // Strip the archive's top-level folder.
-                    val relative = entry.name.substringAfter('/', "")
-                    if (relative.isEmpty()) continue
-                    val file = File(staging, relative)
-                    if (!file.canonicalPath.startsWith(root)) throw IOException("Bad archive entry ${entry.name}")
-                    if (entry.isDirectory) file.mkdirs()
-                    else {
-                        file.parentFile?.mkdirs()
-                        file.outputStream().use { archive.copyTo(it) }
+            var extracted = false
+            file.inputStream().use { input ->
+                open(input).use { archive ->
+                    while (true) {
+                        val entry = archive.nextEntry ?: break
+                        // Strip the archive's top-level folder.
+                        val relative = entry.name.substringAfter('/', "")
+                        if (relative.isEmpty()) continue
+                        val file = File(staging, relative)
+                        if (!file.canonicalPath.startsWith(root)) throw IOException("Bad archive entry ${entry.name}")
+                        if (entry.isDirectory) file.mkdirs()
+                        else {
+                            file.parentFile?.mkdirs()
+                            file.outputStream().use { if (archive.copyTo(it) > 0) extracted = true }
+                        }
                     }
                 }
             }
-            target.deleteRecursively()
-            if (!staging.renameTo(target)) throw IOException("Could not install model")
+            if (!extracted) throw IOException("Empty model archive")
+            val previous = File(target.parentFile, target.name + ".previous")
+            if (target.exists() && (!previous.deleteRecursively() || !target.renameTo(previous)))
+                throw IOException("Could not preserve installed model")
+            if (!staging.renameTo(target)) {
+                if (previous.exists() && !previous.renameTo(target)) throw IOException("Model recovery pending")
+                throw IOException("Could not install model")
+            }
+            previous.deleteRecursively()
         } finally {
             staging.deleteRecursively()
         }

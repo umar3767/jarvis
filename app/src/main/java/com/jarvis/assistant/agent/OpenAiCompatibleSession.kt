@@ -119,17 +119,25 @@ class OpenAiCompatibleSession(
             activeCall.set(null)
         }
 
+        if (cancelled.get()) throw IOException("Cancelled")
+        if (!json.isNull("error")) throw IOException("Provider error")
         val choice = json.getJSONArray("choices").getJSONObject(0)
         val message = choice.getJSONObject("message")
+        if (!message.isNull("content") && message.opt("content") !is String ||
+            !message.isNull("tool_calls") && message.opt("tool_calls") !is JSONArray)
+            throw IOException("Invalid assistant message")
         val calls = mutableListOf<ToolCall>()
         val rawCalls = message.optJSONArray("tool_calls")
         if (rawCalls != null) {
             if (rawCalls.length() > 0 && choice.optString("finish_reason") in setOf("length", "content_filter"))
                 throw IOException("Incomplete tool call")
+            if (rawCalls.length() > 128) throw IOException("Too many tool calls")
             for (i in 0 until rawCalls.length()) {
                 val c = rawCalls.getJSONObject(i)
+                if ((!c.isNull("type") && c.optString("type") != "function") ||
+                    (!c.isNull("id") && c.opt("id") !is String)) throw IOException("Invalid tool call")
                 // Some local servers omit ids; the follow-up tool message needs one either way.
-                if (c.optString("id").isBlank()) c.put("id", "call_" + UUID.randomUUID().toString().take(8))
+                if (c.isNull("id") || c.optString("id").isBlank()) c.put("id", "call_" + UUID.randomUUID().toString().take(8))
                 val fn = c.getJSONObject("function")
                 if (fn.getString("name") !in toolNames || calls.any { it.id == c.getString("id") })
                     throw IOException("Unexpected tool call")
@@ -209,6 +217,7 @@ class OpenAiCompatibleSession(
     }
 
     private fun execute(stream: Boolean): okhttp3.Response {
+        if (cancelled.get()) throw IOException("Cancelled")
         val gemini = GeminiModels.isGemini(config)
         if (gemini && GeminiModels.isAuto(model)) model = GeminiModels.resolve(http, config)
         // A model that hit its limit earlier (today's allowance, or this minute's) is skipped, not asked again.
@@ -237,7 +246,7 @@ class OpenAiCompatibleSession(
                     val other = runCatching { GeminiModels.alternative(http, config, model) }.getOrNull()
                     if (other != null) {
                         response.close()
-                        Log.w("JarvisAPI", "Gemini model $model hit its limit; using $other")
+                        Log.w("JarvisAPI", "Gemini model hit its limit; switching")
                         status?.invoke("$model reached its limit, switching to $other…")
                         model = other
                         switches++

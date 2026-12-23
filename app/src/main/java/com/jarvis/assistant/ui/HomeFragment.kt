@@ -1,6 +1,11 @@
 package com.jarvis.assistant.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.os.PersistableBundle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.os.Bundle
 import android.view.*
 import android.widget.Toast
@@ -58,7 +63,6 @@ class HomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        report = CrashReporter.pending(requireContext())
         needsSetup = Setup.remaining(requireContext()).any { it.required && !(settings.textOnly && it == Setup.Item.MICROPHONE) } || settings.primary() == null
         JarvisService.statusListener = { refresh() }
         refresh()
@@ -94,6 +98,8 @@ class HomeFragment : Fragment() {
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable private fun Home() {
+        val app = requireContext().applicationContext
+        LaunchedEffect(Unit) { report = withContext(Dispatchers.IO) { CrashReporter.pending(app) } }
         val focus = LocalFocusManager.current
         var input by remember { mutableStateOf("") }
         val listening = phase == Phase.LISTENING
@@ -112,8 +118,25 @@ class HomeFragment : Fragment() {
                     Entry(stringResource(R.string.crash_share), "Отчёт о сбое") {
                         val share = Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_SUBJECT, "Jarvis crash report").putExtra(Intent.EXTRA_TEXT, report)
-                        startActivity(Intent.createChooser(share, getString(R.string.crash_share_title)))
-                        dismissReport()
+                        try {
+                            startActivity(Intent.createChooser(share, getString(R.string.crash_share_title)))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            Toast.makeText(app, "Нет приложения для отправки", Toast.LENGTH_SHORT).show()
+                        } catch (_: SecurityException) {
+                            Toast.makeText(app, "Система запретила отправку", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    Entry("Скопировать отчёт") {
+                        val clip = ClipData.newPlainText("JARVIS", report)
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                        }
+                        val clipboard = app.getSystemService(ClipboardManager::class.java)
+                        val copied = try {
+                            clipboard?.setPrimaryClip(clip)
+                            clipboard != null
+                        } catch (_: SecurityException) { false }
+                        Toast.makeText(app, if (copied) "Отчёт скопирован" else "Буфер обмена недоступен", Toast.LENGTH_SHORT).show()
                     }
                     Entry(stringResource(R.string.dismiss)) { dismissReport() }
                 }
@@ -189,7 +212,13 @@ class HomeFragment : Fragment() {
 
     @Composable private fun Wave(modifier: Modifier) {
         AndroidView(factory = { ArcReactorView(it) }, modifier = modifier,
-            update = { it.mode = ArcReactorView.Mode.valueOf(phase.name) })
+            update = { it.mode = when (phase) {
+                Phase.OFF -> ArcReactorView.Mode.OFF
+                Phase.IDLE -> ArcReactorView.Mode.IDLE
+                Phase.LISTENING -> ArcReactorView.Mode.LISTENING
+                Phase.WORKING -> ArcReactorView.Mode.WORKING
+                Phase.SPEAKING -> ArcReactorView.Mode.SPEAKING
+            } })
     }
 
     @Composable private fun Quick(text: String, click: () -> Unit) {

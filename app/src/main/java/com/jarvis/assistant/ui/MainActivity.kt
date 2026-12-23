@@ -30,7 +30,7 @@ class MainActivity : AppCompatActivity() {
         ui = ActivityMainBinding.inflate(layoutInflater)
         setContentView(ui.root)
         ui.root.padForSystemBars()
-        current.intValue = savedInstanceState?.getInt(EXTRA_TAB) ?: intent.getIntExtra(EXTRA_TAB, R.id.nav_home)
+        current.intValue = validTab(savedInstanceState?.getInt(EXTRA_TAB) ?: intent.getIntExtra(EXTRA_TAB, R.id.nav_home))
         back.isEnabled = current.intValue != R.id.nav_home
         onBackPressedDispatcher.addCallback(this, back)
         ui.nav.setContent {
@@ -57,7 +57,10 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    fun goTo(tabId: Int) {
+    private fun validTab(id: Int) = if (id == R.id.nav_settings || id == R.id.nav_models) id else R.id.nav_home
+
+    fun goTo(requested: Int) {
+        val tabId = validTab(requested)
         current.intValue = tabId
         back.isEnabled = tabId != R.id.nav_home
         val fragment = when (tabId) {

@@ -37,6 +37,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
+      - name: Check availability of existing release credentials
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        env:
+          CONFIGURED: ${{ secrets.KEYSTORE_BASE64 != '' || secrets.KEYSTORE_PASSWORD != '' || secrets.KEY_ALIAS != '' || secrets.KEY_PASSWORD != '' || vars.RELEASE_SIGNER_SHA256 != '' }}
+        run: echo "::notice::Release configuration present=$CONFIGURED"
+
       - name: Check patch and scan sources for secrets
         run: |
           git diff --check HEAD^ HEAD

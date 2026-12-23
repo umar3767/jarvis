@@ -93,72 +93,76 @@ class Settings(context: Context) {
     private val app = context.applicationContext as JarvisApp
     private val prefs = app.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
 
+    // Type mismatches after an upgrade must not grant consent or activate the microphone.
+    private inline fun <T> read(default: T, get: () -> T): T =
+        try { get() } catch (_: ClassCastException) { default }
+
     var maxSteps: Int
-        get() = prefs.getInt("max_steps", 40)
+        get() = read(40) { prefs.getInt("max_steps", 40).coerceIn(1, 200) }
         set(v) = prefs.edit().putInt("max_steps", v).apply()
 
     /** Whether the model may request screenshots (needs a vision-capable model and Android 14+). */
     var allowScreenshots: Boolean
-        get() = prefs.getBoolean("screenshots", false)
+        get() = read(false) { prefs.getBoolean("screenshots", false) }
         set(v) = prefs.edit().putBoolean("screenshots", v).apply()
 
     var customWakePhrase: String
-        get() = prefs.getString("custom_wake_phrase", "").orEmpty()
+        get() = read("") { prefs.getString("custom_wake_phrase", "").orEmpty() }
         set(v) = prefs.edit().putString("custom_wake_phrase", v).apply()
 
     val wakePromptPhrase get() = if (speechLanguage == "ru") "Джарвис" else customWakePhrase.ifEmpty { com.jarvis.assistant.voice.WakePhrase.DEFAULT }
 
     var wakeWordEnabled: Boolean
-        get() = prefs.getBoolean("wake_enabled", true)
+        get() = read(true) { prefs.getBoolean("wake_enabled", true) }
         set(v) = prefs.edit().putBoolean("wake_enabled", v).apply()
 
     /** Whether the user has Jarvis switched on. Only the user changes this, so "Turn off" sticks. */
     var switchedOn: Boolean
-        get() = prefs.getBoolean("switched_on", false)
+        get() = read(false) { prefs.getBoolean("switched_on", false) }
         set(v) = prefs.edit().putBoolean("switched_on", v).apply()
 
     var startOnBoot: Boolean
-        get() = prefs.getBoolean("boot", false)
+        get() = read(false) { prefs.getBoolean("boot", false) }
         set(v) = prefs.edit().putBoolean("boot", v).apply()
 
     /** Free-form facts the agent should know, e.g. "My wife is saved as 'Amaka' in WhatsApp". */
     var personalNotes: String
-        get() = prefs.getString("notes", "")!!
+        get() = read("") { prefs.getString("notes", "")!! }
         set(v) = prefs.edit().putString("notes", v).apply()
 
     /** The user's own app tips, one per line as "App name: tip". See [com.jarvis.assistant.agent.AppTips]. */
     var appTips: String
-        get() = prefs.getString("app_tips", "")!!
+        get() = read("") { prefs.getString("app_tips", "")!! }
         set(v) = prefs.edit().putString("app_tips", v).apply()
 
     /** Show the task island at the top of the screen while Jarvis works. */
     var showIsland: Boolean
-        get() = prefs.getBoolean("island", true)
+        get() = read(true) { prefs.getBoolean("island", true) }
         set(v) = prefs.edit().putBoolean("island", v).apply()
 
     /** Show the floating bubble over other apps (tap to talk). */
     var showBubble: Boolean
-        get() = prefs.getBoolean("bubble", true)
+        get() = read(true) { prefs.getBoolean("bubble", true) }
         set(v) = prefs.edit().putBoolean("bubble", v).apply()
 
     /** Where the bubble was left: which side, and how far down the screen (0 top, 1 bottom). */
     var bubbleOnLeft: Boolean
-        get() = prefs.getBoolean("bubble_left", false)
+        get() = read(false) { prefs.getBoolean("bubble_left", false) }
         set(v) = prefs.edit().putBoolean("bubble_left", v).apply()
 
     var bubbleY: Float
-        get() = prefs.getFloat("bubble_y", 0.4f)
+        get() = read(0.4f) { prefs.getFloat("bubble_y", 0.4f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.4f }
         set(v) = prefs.edit().putFloat("bubble_y", v).apply()
 
     var onboarded: Boolean
-        get() = prefs.getBoolean("onboarded", false)
+        get() = read(false) { prefs.getBoolean("onboarded", false) }
         set(v) = prefs.edit().putBoolean("onboarded", v).apply()
 
     // ---- Models ----
 
     /** Try the next saved model if the primary one fails mid-task. */
     var fallbackEnabled: Boolean
-        get() = prefs.getBoolean("fallback", false)
+        get() = read(false) { prefs.getBoolean("fallback", false) }
         set(v) = prefs.edit().putBoolean("fallback", v).apply()
 
     private fun ModelProfile.scope() = JSONArray(listOf("model", id, providerId, Endpoints.credentialOrigin(baseUrl))).toString()
@@ -166,14 +170,22 @@ class Settings(context: Context) {
     private fun ModelProfile.stored() = copy(apiKey = "").toJson()
         .put("sealedKey", Credentials.seal(app, scope(), apiKey))
 
-    private fun storedProfiles(): List<JSONObject> {
+    private fun storedProfiles(): List<JSONObject>? = try {
         val arr = JSONArray(prefs.getString("profiles", "[]"))
-        return List(arr.length()) { arr.getJSONObject(it) }
-    }
+        val ids = mutableSetOf<String>()
+        List(arr.length()) {
+            val row = arr.getJSONObject(it)
+            val id = row.get("id") as? String
+            require(!id.isNullOrBlank() && ids.add(id))
+            row
+        }
+    } catch (_: org.json.JSONException) { null }
+      catch (_: IllegalArgumentException) { null }
+      catch (_: ClassCastException) { null }
 
     fun profiles(): List<ModelProfile> {
         if (!migrateCredentials()) return emptyList()
-        return storedProfiles().map { row ->
+        return storedProfiles().orEmpty().map { row ->
             val profile = ModelProfile.fromJson(row)
             val key = try {
                 Credentials.open(app, profile.scope(), row.optString("sealedKey"))
@@ -187,13 +199,13 @@ class Settings(context: Context) {
         set(v) = prefs.edit().putString("primary", v).apply()
 
     fun primary(): ModelProfile? = profiles().let { all ->
-        val id = prefs.getString("primary", null)
+        val id = read(null) { prefs.getString("primary", null) }
         all.firstOrNull { it.id == id } ?: all.firstOrNull()
     }
 
     fun modelsInOrder(): List<ModelProfile> {
         val all = profiles()
-        val id = prefs.getString("primary", null)
+        val id = read(null) { prefs.getString("primary", null) }
         return all.sortedByDescending { it.id == id }
     }
 
@@ -210,7 +222,7 @@ class Settings(context: Context) {
     fun saveProfile(profile: ModelProfile): Boolean = synchronized(prefs) {
         if (!migrateCredentials()) return false
         val row = try { profile.stored() } catch (_: Exception) { return false }
-        val all = storedProfiles().toMutableList()
+        val all = storedProfiles()?.toMutableList() ?: return false
         val i = all.indexOfFirst { it.getString("id") == profile.id }
         if (i >= 0) all[i] = row else all += row
         prefs.edit().putString("profiles", JSONArray(all).toString()).apply {
@@ -221,9 +233,9 @@ class Settings(context: Context) {
 
     fun deleteProfile(id: String) = synchronized(prefs) {
         if (!migrateCredentials()) return
-        val all = storedProfiles().filter { it.getString("id") != id }
+        val all = storedProfiles()?.filter { it.getString("id") != id } ?: return
         prefs.edit().putString("profiles", JSONArray(all).toString()).apply {
-            if (prefs.getString("primary", null) == id) remove("primary")
+            if (read(null) { prefs.getString("primary", null) } == id) remove("primary")
         }.apply()
     }
 
@@ -245,10 +257,14 @@ class Settings(context: Context) {
 
     // One edit removes old keys only after every replacement has been sealed.
     internal fun migrateCredentials(): Boolean = synchronized(prefs) {
-        if (prefs.getBoolean("sealed_v1", false)) return true
         try {
+            if (prefs.contains("runtime_key")) prefs.edit().remove("runtime_key").apply()
+            if (prefs.getBoolean("sealed_v1", false)) return true
             val edit = prefs.edit()
-            val profiles = if (prefs.contains("profiles")) storedProfiles().map(ModelProfile::fromJson)
+            val profiles = if (prefs.contains("profiles")) (storedProfiles() ?: return false).map { row ->
+                if (row.has("sealedKey")) return false // Never re-seal an empty key after marker loss.
+                ModelProfile.fromJson(row)
+            }
                 else legacyProfiles().also { all ->
                     val provider = prefs.getString("provider", null)
                     edit.putString("primary", all.firstOrNull { it.providerId == provider }?.id ?: all.firstOrNull()?.id)
@@ -274,30 +290,30 @@ class Settings(context: Context) {
      * cloud voice in [CLOUD_VOICES] ("openai", "gemini", "elevenlabs", "fish", "custom").
      */
     var voiceEngine: String
-        get() = prefs.getString("voice_engine", "dmitri")!!
+        get() = read("dmitri") { prefs.getString("voice_engine", "dmitri")!!.takeIf { id -> id in listOf("system", "kokoro", "dmitri") || CLOUD_VOICES.any { it.id == id } } ?: "dmitri" }
         set(v) = prefs.edit().putString("voice_engine", v).apply()
 
     var kokoroSpeaker: Int
-        get() = prefs.getInt("kokoro_sid", KOKORO_VOICES.first().sid)
+        get() = read(KOKORO_VOICES.first().sid) { prefs.getInt("kokoro_sid", KOKORO_VOICES.first().sid).takeIf { id -> KOKORO_VOICES.any { it.sid == id } } ?: KOKORO_VOICES.first().sid }
         set(v) = prefs.edit().putInt("kokoro_sid", v).apply()
 
     var voicePitch: Float
-        get() = prefs.getFloat("voice_pitch", 0.95f).coerceIn(0.8f, 1.2f)
+        get() = read(0.95f) { prefs.getFloat("voice_pitch", 0.95f).takeIf { it.isFinite() }?.coerceIn(0.8f, 1.2f) ?: 0.95f }
         set(v) = prefs.edit().putFloat("voice_pitch", v.coerceIn(0.8f, 1.2f)).apply()
 
     var voiceSpeed: Float
-        get() = prefs.getFloat("voice_speed", 1.0f)
+        get() = read(1.0f) { prefs.getFloat("voice_speed", 1.0f).takeIf { it.isFinite() }?.coerceIn(0.7f, 1.5f) ?: 1.0f }
         set(v) = prefs.edit().putFloat("voice_speed", v).apply()
 
     // ---- Cloud voices ----
 
     private fun voiceUrl(preset: CloudVoicePreset) =
-        if (preset.editableUrl) prefs.getString("tts_${preset.id}_url", "")!!.ifEmpty { preset.defaultBaseUrl } else preset.defaultBaseUrl
+        if (preset.editableUrl) read("") { prefs.getString("tts_${preset.id}_url", "").orEmpty() }.ifEmpty { preset.defaultBaseUrl } else preset.defaultBaseUrl
 
     fun cloudVoice(id: String): CloudVoiceConfig {
         val preset = CLOUD_VOICES.first { it.id == id }
         val url = voiceUrl(preset)
-        val box = if (migrateCredentials()) prefs.getString("tts_${id}_sealed", "").orEmpty() else ""
+        val box = if (migrateCredentials()) read("invalid") { prefs.getString("tts_${id}_sealed", "").orEmpty() } else ""
         return CloudVoiceConfig(
             id = id,
             apiKey = if (box.isNotEmpty()) try {
@@ -309,8 +325,8 @@ class Settings(context: Context) {
                     else -> ""
                 }
             },
-            model = prefs.getString("tts_${id}_model", "")!!.ifEmpty { preset.defaultModel },
-            voice = prefs.getString("tts_${id}_voice", null) ?: preset.defaultVoice,
+            model = read("") { prefs.getString("tts_${id}_model", "").orEmpty() }.ifEmpty { preset.defaultModel },
+            voice = read(null) { prefs.getString("tts_${id}_voice", null) } ?: preset.defaultVoice,
             baseUrl = url,
         )
     }
@@ -336,90 +352,88 @@ class Settings(context: Context) {
 
     /** Let the user talk over Jarvis to interrupt it (the microphone stays on while it speaks). */
     var interruptByTalking: Boolean
-        get() = prefs.getBoolean("barge_in", true)
+        get() = read(true) { prefs.getBoolean("barge_in", true) }
         set(v) = prefs.edit().putBoolean("barge_in", v).apply()
 
     /** After answering, keep listening for a few seconds so a follow-up needs no wake word. */
     var followUp: Boolean
-        get() = prefs.getBoolean("follow_up", true)
+        get() = read(true) { prefs.getBoolean("follow_up", true) }
         set(v) = prefs.edit().putBoolean("follow_up", v).apply()
 
     // ---- Assistant behaviour ----
 
     /** AUTO, ONLINE or OFFLINE. Controls which model answers; simple phone actions never use a model. */
     var aiMode: AiMode
-        get() = AiMode.parse(prefs.getString("ai_mode", null))
+        get() = read(AiMode.OFFLINE) {
+            val mode = prefs.getString("ai_mode", null) ?: return AiMode.AUTO
+            AiMode.entries.firstOrNull { it.name.equals(mode, true) } ?: AiMode.OFFLINE
+        }
         set(v) = prefs.edit().putString("ai_mode", v.name).apply()
 
     /** Russian and English have separate local models. Hindi uses Android recognition. */
     var speechLanguage: String
-        get() = prefs.getString("speech_lang", "ru") ?: "ru"
+        get() = read("ru") { prefs.getString("speech_lang", "ru") ?: "ru" }
         set(v) = prefs.edit().putString("speech_lang", if (v == "hi" || v == "en") v else "ru").apply()
 
 
     /** Let cloud models see memories you asked Jarvis to keep. Off by default: memories stay on the phone. */
     var shareMemoryWithCloud: Boolean
-        get() = prefs.getBoolean("share_memory_cloud", false)
+        get() = read(false) { prefs.getBoolean("share_memory_cloud", false) }
         set(v) = prefs.edit().putBoolean("share_memory_cloud", v).apply()
 
     // ---- Local model server (llama-server in Termux) ----
 
     /** Start the local server through Termux when it is needed and not running. */
     var localServerAutoStart: Boolean
-        get() = !isLite && prefs.getBoolean("local_autostart", true)
+        get() = !isLite && read(false) { prefs.getBoolean("local_autostart", true) }
         set(v) = prefs.edit().putBoolean("local_autostart", v).apply()
 
     /** Script installed by termux/install-termux.sh. Must be an absolute path inside Termux. */
     var termuxScriptPath: String
-        get() = prefs.getString("termux_script", DEFAULT_TERMUX_SCRIPT) ?: DEFAULT_TERMUX_SCRIPT
+        get() = read(DEFAULT_TERMUX_SCRIPT) { prefs.getString("termux_script", DEFAULT_TERMUX_SCRIPT) ?: DEFAULT_TERMUX_SCRIPT }
         set(v) = prefs.edit().putString("termux_script", v.ifBlank { DEFAULT_TERMUX_SCRIPT }).apply()
 
     /** Local date (yyyy-MM-dd) of the last daily greeting. Kept across restarts so Jarvis greets once per day. */
     var lastGreetingDate: String?
-        get() = prefs.getString("last_greeting_date", null)
+        get() = read(null) { prefs.getString("last_greeting_date", null) }
         set(v) = prefs.edit().putString("last_greeting_date", v).apply()
 
     var textOnly: Boolean
-        get() = prefs.getBoolean("text_only", false)
+        get() = read(true) { prefs.getBoolean("text_only", false) }
         set(value) { prefs.edit().putBoolean("text_only", value).apply() }
 
     var ttsEnabled: Boolean
-        get() = prefs.getBoolean("tts_enabled", true)
+        get() = read(true) { prefs.getBoolean("tts_enabled", true) }
         set(value) { prefs.edit().putBoolean("tts_enabled", value).apply() }
 
     var streamReplies: Boolean
-        get() = prefs.getBoolean("stream_replies", true)
+        get() = read(true) { prefs.getBoolean("stream_replies", true) }
         set(v) = prefs.edit().putBoolean("stream_replies", v).apply()
 
     var automaticMemory: Boolean
-        get() = prefs.getBoolean("automatic_memory", false)
+        get() = read(false) { prefs.getBoolean("automatic_memory", false) }
         set(v) = prefs.edit().putBoolean("automatic_memory", v).apply()
 
     /** Save the latest 100 eligible tasks and their replay steps on this device. */
     var rememberTasks: Boolean
-        get() = prefs.getBoolean("remember_tasks", false)
+        get() = read(false) { prefs.getBoolean("remember_tasks", false) }
         set(v) = prefs.edit().putBoolean("remember_tasks", v).apply()
 
     // ---- On-device model runtime (llama-server shipped inside the app) ----
 
     /** Use the model server that ships inside the app. Turn off to rely on Termux or cloud models only. */
     var embeddedRuntimeEnabled: Boolean
-        get() = prefs.getBoolean("embedded_runtime", true)
+        get() = read(true) { prefs.getBoolean("embedded_runtime", true) }
         set(v) = prefs.edit().putBoolean("embedded_runtime", v).apply()
-
-    /** Random key the app uses to talk to its own model server; no other app knows it. */
-    var runtimeApiKey: String
-        get() = prefs.getString("runtime_key", "") ?: ""
-        set(v) = prefs.edit().putString("runtime_key", v).apply()
 
     /** Minutes without a request before the model is unloaded to free about 1 GB of memory. 0 = keep it loaded. */
     var runtimeKeepWarmMinutes: Int
-        get() = prefs.getInt("runtime_keep_warm_min", 20)
+        get() = read(20) { prefs.getInt("runtime_keep_warm_min", 20) }
         set(v) = prefs.edit().putInt("runtime_keep_warm_min", v.coerceAtLeast(0)).apply()
 
     /** Allow the 1 GB model download on mobile data. Off by default: it waits for Wi-Fi. */
     var downloadModelOnMobile: Boolean
-        get() = prefs.getBoolean("model_download_mobile", false)
+        get() = read(false) { prefs.getBoolean("model_download_mobile", false) }
         set(v) = prefs.edit().putBoolean("model_download_mobile", v).apply()
 
     companion object {

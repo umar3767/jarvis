@@ -202,7 +202,9 @@ class ModelEditActivity : AppCompatActivity() {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 ui.testButton.isEnabled = true
                 ui.testButton.setText(R.string.test_connection)
-                if (profile.providerId != preset.id || profile.model != ui.model.text.toString().trim().ifBlank { GeminiModels.AUTO } ||
+                val url = if (preset.needsKey) preset.defaultBaseUrl else ui.baseUrl.text.toString().trim().ifBlank { preset.defaultBaseUrl }
+                if (settings.aiMode == AiMode.OFFLINE || profile.baseUrl != url || profile.providerId != preset.id ||
+                    profile.model != ui.model.text.toString().trim().ifBlank { if (preset.id == "gemini") GeminiModels.AUTO else "" } ||
                     profile.apiKey != ui.apiKey.text.toString().trim()) return@runOnUiThread
                 ui.testResult.visibility = View.VISIBLE
                 result.onSuccess {

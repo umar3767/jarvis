@@ -14,7 +14,7 @@ object RussianVoice {
     const val PIPER = "dmitri"
     const val SPEAKER = -1 // internal selection, Piper itself uses sid 0
     const val WAKE = "▁д жа р ви с :4.0 #0.035 @JARVIS\n▁д жа ви с :3.0 #0.05 @JARVIS\n▁д жа ве с :2.5 #0.06 @JARVIS\n"
-    const val STOP = "▁сто п :4.0 #0.045 @STOP/▁от мен а :3.0 #0.045 @STOP/▁с то п :4.0 #0.045 @STOP"
+    const val STOP = "▁сто п :4.0 #0.045 @STOP/▁от мен а :3.0 #0.045 @STOP/▁с то п :4.0 #0.045 @STOP/▁оста нов и сь :4.0 #0.045 @STOP"
     fun spotter(dir: File, keywords: File) = KeywordSpotterConfig(
         modelConfig = transducer(dir, 1), keywordsFile = keywords.absolutePath,
         maxActivePaths = 8, numTrailingBlanks = 1,
