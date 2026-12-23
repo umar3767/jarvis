@@ -43,7 +43,7 @@ class PhoneAgent(
     private val gate: ModelGate = SettingsModelGate(settings),
 ) {
 
-    private val canScreenshot = settings.allowScreenshots && Build.VERSION.SDK_INT >= 34
+    private val canScreenshot get() = settings.allowScreenshots && Build.VERSION.SDK_INT >= 34
 
     /** True while talking to the small model on this phone: shorter prompt, shorter screen list, no screenshots. */
     private var compact = false
@@ -69,7 +69,7 @@ class PhoneAgent(
                 "continues the earlier one (for example \"search for X\" or \"open the first video\" after an app was opened), " +
                 "carry on from the current screen in that app instead of starting over.\n\n"
         val a11y = JarvisAccessibilityService.instance
-            ?: return AgentResult(false, if (isLite) "Phone control is unavailable in Jarvis Lite." else "I can't control the phone yet. Please turn on phone control in the Jarvis app.")
+            ?: return AgentResult(false, if (isLite) "Для управления интерфейсом приложения нужна версия Full." else "Включите управление телефоном в настройках JARVIS.")
         val models = gate.plan(task, TaskKind.AGENT)
         if (models.isEmpty()) {
             return AgentResult(
@@ -137,16 +137,16 @@ class PhoneAgent(
         var nudges = 0
 
         for (step in 1..settings.maxSteps.coerceIn(1, 40)) {
-            if (host.isCancelled) return Outcome.Done(AgentResult(false, "Okay, I stopped."))
+            if (host.isCancelled || JarvisAccessibilityService.instance !== a11y) return Outcome.Done(AgentResult(false, "Остановлено."))
             host.status("Выполняю шаг $step…")
-            if (settings.aiMode == com.jarvis.assistant.ai.AiMode.OFFLINE && profile.runtimeClient == null) return Outcome.Done(AgentResult(false, "Offline mode is active."))
+            if (settings.aiMode == com.jarvis.assistant.ai.AiMode.OFFLINE && profile.runtimeClient == null) return Outcome.Done(AgentResult(false, "Включён автономный режим."))
             val modelStartedAt = android.os.SystemClock.elapsedRealtime()
             val turn = try {
                 session.send(userText, outputs)
             } catch (e: Exception) {
                 Log.i(TAG, "step=$step model_failed_after=${android.os.SystemClock.elapsedRealtime() - modelStartedAt}ms")
                 if (host.isCancelled) {
-                    return Outcome.Done(AgentResult(false, "Okay, I stopped."))
+                    return Outcome.Done(AgentResult(false, "Остановлено."))
                 }
                 Log.e(TAG, "model call failed: ${e.javaClass.simpleName}")
                 return Outcome.ModelFailed(Llm.failure(e), limited = e is RateLimited)
@@ -158,7 +158,7 @@ class PhoneAgent(
             if (turn.toolCalls.isEmpty()) {
                 // Models occasionally answer in prose instead of calling finish. That is not a confirmed result, so it is
                 // never reported as done.
-                if (nudges++ >= 1) return Outcome.Done(AgentResult(false, turn.text.ifBlank { "I couldn't finish that." }))
+                if (nudges++ >= 1) return Outcome.Done(AgentResult(false, turn.text.ifBlank { "Не удалось завершить задачу." }))
                 userText = "Continue the task using the tools. When the task is complete, call finish."
                 outputs = emptyList()
                 continue
@@ -172,10 +172,13 @@ class PhoneAgent(
             }
             val results = mutableListOf<ToolOutput>()
             for (call in listOf(first)) {
+                if (host.isCancelled || JarvisAccessibilityService.instance !== a11y)
+                    return Outcome.Done(AgentResult(false, "Управление остановлено."))
                 if (call.name == "finish") {
-                    return Outcome.Done(AgentResult(call.arguments.optBoolean("success", true), call.arguments.optString("summary", "Done.")))
+                    val summary = call.arguments.optString("summary").trim()
+                    val ok = call.arguments.optBoolean("success", false) && summary.isNotEmpty()
+                    return Outcome.Done(AgentResult(ok, summary.ifEmpty { "Нет подтверждения результата." }))
                 }
-                if (host.isCancelled) return Outcome.Done(AgentResult(false, "Okay, I stopped."))
                 val output = execute(a11y, call)
                 if (output.text == SensitiveActions.MANUAL) return Outcome.Done(AgentResult(false, SensitiveActions.MANUAL))
                 results += output
@@ -183,7 +186,7 @@ class PhoneAgent(
             }
             outputs = results + skipped
         }
-        return Outcome.Done(AgentResult(false, "I ran out of steps before finishing. The task may be partly done."))
+        return Outcome.Done(AgentResult(false, "Достигнут предел шагов. Часть задачи могла быть выполнена."))
     }
 
     private fun execute(a11y: JarvisAccessibilityService, call: ToolCall): ToolOutput {
@@ -281,11 +284,11 @@ class PhoneAgent(
     }
 
     private fun describe(call: ToolCall) = when (call.name) {
-        "open_app" -> "Opening ${call.arguments.optString("name")}…"
-        "type_text" -> "Typing…"
-        "ask_user" -> "Asking you a question…"
-        "look_at_screen" -> "Looking at the screen…"
-        else -> call.name.replace('_', ' ').replaceFirstChar { it.uppercase() } + "…"
+        "open_app" -> "Открываю приложение…"
+        "type_text" -> "Ввожу текст…"
+        "ask_user" -> "Уточняю…"
+        "look_at_screen" -> "Проверяю экран…"
+        else -> "Выполняю действие…"
     }
 
     private fun JSONObject.optIntOrNull(key: String): Int? = if (has(key) && !isNull(key)) optInt(key) else null

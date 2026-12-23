@@ -99,9 +99,13 @@ class EmbeddedRuntime private constructor(context: Context) {
      */
     fun startDownloadIfNeeded(allowMobileData: Boolean) {
         if (hasModel()) { if (status.phase == Phase.NO_MODEL) set(Status(Phase.STOPPED)); return }
-        if (!Connectivity.isOnline(app)) { set(Status(Phase.NO_MODEL, "Connect to the internet to download the on-device model.")); return }
+        if (!isSupported()) { set(Status(Phase.NO_BINARY)); return }
+        if (settings.aiMode == com.jarvis.assistant.ai.AiMode.OFFLINE || !Connectivity.isOnline(app)) {
+            set(Status(Phase.NO_MODEL, "Для загрузки нужен онлайн-режим и доступ к интернету."))
+            return
+        }
         if (!allowMobileData && Connectivity.isMetered(app)) {
-            set(Status(Phase.NO_MODEL, "The on-device model (about 1 GB) will download on Wi-Fi, or allow mobile data in Settings."))
+            set(Status(Phase.NO_MODEL, "Подключитесь к Wi-Fi или разрешите мобильную загрузку в настройках. Размер модели около 1 ГБ."))
             return
         }
         if (!downloadRunning.compareAndSet(false, true)) return

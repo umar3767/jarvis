@@ -78,11 +78,16 @@ class AppFlowTest {
         ActivityScenario.launch(ModelEditActivity::class.java).use { scenario ->
             scenario.onActivity { a ->
                 a.findViewById<android.widget.EditText>(R.id.apiKey).setText("test-fixture")
+                val field = a.findViewById<android.widget.EditText>(R.id.model)
+                assertTrue(field.text.isBlank())
+                assertTrue(a.findViewById<android.view.View>(R.id.catalog).isShown)
+                field.setText("openai/gpt-oss-120b")
                 a.findViewById<android.view.View>(R.id.saveButton).performClick()
             }
         }
         val groq = settings.profiles().single()
         assertEquals("groq", groq.providerId)
+        assertEquals("openai/gpt-oss-120b", groq.model)
         assertEquals(groq.id, settings.primaryId) // the first model becomes primary
 
         // Add LM Studio as a second model and make it primary.

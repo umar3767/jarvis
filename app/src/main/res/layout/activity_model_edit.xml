@@ -145,6 +145,12 @@
                             android:inputType="text" />
                     </com.google.android.material.textfield.TextInputLayout>
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/catalog"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/groq_catalog" />
+
                     <com.google.android.material.textfield.TextInputLayout
                         android:id="@+id/baseUrlLayout"
                         style="@style/Jarvis.Field"

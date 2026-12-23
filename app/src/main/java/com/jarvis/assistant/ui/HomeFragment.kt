@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -37,6 +37,7 @@ import com.jarvis.assistant.service.JarvisService.Companion.Phase
 class HomeFragment : Fragment() {
     private var phase by mutableStateOf(Phase.OFF)
     private var status by mutableStateOf("")
+    private var query by mutableStateOf<String?>(null)
     private var result by mutableStateOf<String?>(null)
     private var report by mutableStateOf<String?>(null)
     private var needsSetup by mutableStateOf(false)
@@ -58,7 +59,7 @@ class HomeFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         report = CrashReporter.pending(requireContext())
-        needsSetup = Setup.remaining(requireContext()).any { it.required } || settings.primary() == null
+        needsSetup = Setup.remaining(requireContext()).any { it.required && !(settings.textOnly && it == Setup.Item.MICROPHONE) } || settings.primary() == null
         JarvisService.statusListener = { refresh() }
         refresh()
     }
@@ -66,6 +67,7 @@ class HomeFragment : Fragment() {
     private fun refresh() {
         phase = if (JarvisService.running) JarvisService.phase else Phase.OFF
         status = if (phase == Phase.OFF) "" else JarvisService.status
+        query = JarvisService.lastTask
         result = JarvisService.lastResult
     }
 
@@ -92,17 +94,18 @@ class HomeFragment : Fragment() {
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable private fun Home() {
-        var input by rememberSaveable { mutableStateOf("") }
+        val focus = LocalFocusManager.current
+        var input by remember { mutableStateOf("") }
         val listening = phase == Phase.LISTENING
-        val working = phase == Phase.WORKING
+        val working = phase == Phase.WORKING || phase == Phase.SPEAKING
         val submit = {
             if (input.isNotBlank() && startJarvis(JarvisService.ACTION_RUN, input.trim())) {
                 input = ""
-                requireActivity().moveTaskToBack(true)
+                focus.clearFocus()
             }
         }
         Box(Modifier.fillMaxSize().background(Paper), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 580.dp).fillMaxSize().verticalScroll(rememberScrollState())
+            Column(Modifier.widthIn(max = 580.dp).fillMaxSize().imePadding().verticalScroll(rememberScrollState())
                 .padding(horizontal = 23.dp, vertical = 14.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 Spacer(Modifier.height(0.dp))
                 if (report != null) {
@@ -116,12 +119,13 @@ class HomeFragment : Fragment() {
                 }
                 Hero(listening, working)
                 Column {
-                    if (!working) result?.let {
-                        Copy(it, modifier = Modifier.fillMaxWidth().heightIn(max = 112.dp)
+                    query?.let { Copy(it, 14, Muted, Modifier.padding(vertical = 8.dp)) }
+                    result?.let {
+                        Copy(it, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
                             .background(Surface, RoundedCornerShape(18.dp)).verticalScroll(rememberScrollState()).padding(14.dp))
                     }
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Quick("Вызов", ::openPanel)
+                        if (!settings.textOnly) Quick("Вызов", ::openPanel)
                         Quick("Память") { memory(false) }
                         Quick("Сообщения") {
                             try {
@@ -149,7 +153,7 @@ class HomeFragment : Fragment() {
                         when {
                             input.isNotBlank() -> Glyph(R.drawable.p_send, "Отправить", submit, Ink)
                             listening || working -> Glyph(R.drawable.p_close, "Остановить", { stopTask() }, Sage)
-                            else -> Glyph(R.drawable.p_mic, "Голосовая активация", { startJarvis(JarvisService.ACTION_LISTEN) }, Ink)
+                            !settings.textOnly -> Glyph(R.drawable.p_mic, "Голосовая активация", { startJarvis(JarvisService.ACTION_LISTEN) }, Ink)
                         }
                     }
                 }
@@ -163,6 +167,7 @@ class HomeFragment : Fragment() {
             verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically)) {
             val label = when {
                 listening -> "МИКРОФОН ВКЛЮЧЁН"
+                phase == Phase.SPEAKING -> "ОТВЕТ"
                 working -> "В РАБОТЕ"
                 needsSetup -> "ЗАВЕРШИТЬ НАСТРОЙКУ"
                 else -> "ГОТОВ К ДИАЛОГУ"
@@ -174,10 +179,10 @@ class HomeFragment : Fragment() {
             Wave(Modifier.size(202.dp).align(Alignment.CenterHorizontally)
                 .clickable(onClickLabel = "Вызов", onClick = ::openPanel))
             Column {
-                Copy(if (listening) "Слушаю…" else if (working) "Выполняю…" else "Добрый день.",
+                Copy(if (listening) "Слушаю…" else if (phase == Phase.SPEAKING) "Говорю…" else if (working) "Выполняю…" else "Добрый день.",
                     42, serif = true, tracking = -.05f)
                 Spacer(Modifier.height(8.dp))
-                Copy(status.ifBlank { "Ваше время — только ваше." }, color = Muted)
+                if (!listening && !working) Copy(status.ifBlank { "Ваше время — только ваше." }, color = Muted)
             }
         }
     }
@@ -208,18 +213,19 @@ class HomeFragment : Fragment() {
                         Glyph(R.drawable.p_close, "Закрыть", close)
                     }
                     if (menu) {
-                        Entry(if (phase == Phase.OFF) "Включить Jarvis" else "Выключить Jarvis", settings.wakePromptPhrase) { togglePower() }
+                        if (!settings.textOnly) Entry(if (phase == Phase.OFF) "Включить Jarvis" else "Выключить Jarvis", settings.wakePromptPhrase) { togglePower() }
                         Entry("Модели", settings.primary()?.name.orEmpty()) { navigate(R.id.nav_models) }
                         Entry("История") { memory(true) }
                         Entry("Сценарии") { close(); startActivity(Intent(requireContext(), RoutinesActivity::class.java)) }
                         Entry("Настройки") { navigate(R.id.nav_settings) }
                     } else {
-                        Copy(if (listening) "Слушаю вас." else if (working) "Выполняю…" else "Чем помочь?", 20,
+                        Copy(if (listening) "Слушаю вас." else if (phase == Phase.SPEAKING) "Говорю…" else if (working) "Выполняю…" else "Чем помочь?", 20,
                             modifier = Modifier.padding(vertical = 12.dp), medium = true)
-                        Copy(status.ifBlank { "Нажмите, чтобы начать голосовой ввод." }, 14)
+                        if (working || listening) query?.let { Copy(it, 14) }
+                        else Copy(if (settings.textOnly) "Текстовый режим" else status.ifBlank { "Нажмите, чтобы начать голосовой ввод." }, 14)
                         Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val pill = Modifier.weight(1f).heightIn(min = 48.dp)
-                            Box(pill.background(Ink, RoundedCornerShape(50)).clickable {
+                            if (working || listening || !settings.textOnly) Box(pill.background(Ink, RoundedCornerShape(50)).clickable {
                                 if (listening || working) stopTask() else startJarvis(JarvisService.ACTION_LISTEN)
                             }, contentAlignment = Alignment.Center) {
                                 Copy(if (listening || working) "Остановить" else "Говорить", 12, Paper)
@@ -238,7 +244,9 @@ class HomeFragment : Fragment() {
 
     private fun startJarvis(action: String? = null, task: String? = null): Boolean {
         val started = JarvisService.start(requireContext(), action, task)
-        if (!started) {
+        if (!started && settings.textOnly) {
+            Toast.makeText(requireContext(), "Не удалось запустить текстовый режим.", Toast.LENGTH_SHORT).show()
+        } else if (!started) {
             Toast.makeText(requireContext(), getString(R.string.needs_mic), Toast.LENGTH_LONG).show()
             requireActivity().requestPermissions(Setup.PERMISSIONS, 1)
         }

@@ -126,7 +126,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
     private val noiseFloor get() = micGain.noiseFloor
     // Audio heard between the wake word and the command session starting, so no words are lost.
     private val afterWake = ArrayList<FloatArray>()
-    private var capturing = false
+    @Volatile private var capturing = false
     // The last 1.5 s heard while waiting for the wake word. The keyword is only confirmed a moment
     // after it's said, so this is replayed into the transcriber to catch words said straight after it.
     private val recent = ArrayDeque<FloatArray>()
@@ -305,6 +305,15 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         start()
     }
 
+    private fun discardCapture() {
+        synchronized(lock) {
+            capturing = false
+            afterWake.clear()
+            echoToStrip = null
+            capturedPhrase = ""
+        }
+    }
+
     fun cancelCommand() {
         synchronized(lock) { command?.stream?.release(); command = null; capturing = false; afterWake.clear(); echoToStrip = null; capturedPhrase = "" }
     }
@@ -433,8 +442,16 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                     // Android hands a blocked app endless exact zeros instead of an error.
                     if (isDigitalSilence(pcm, n)) { if (++zeroReads >= SILENT_READS) return MicExit.BLOCKED } else zeroReads = 0
                 }
-                if (muted || (!detectSilence && isDigitalSilence(pcm, n) && speakingWords == null &&
-                        synchronized(lock) { command == null && !capturing })) { level = 0f; continue }
+                if (muted) {
+                    // The pre-roll and partial wake hypothesis belong to the previous audio interval.
+                    recent.clear()
+                    wakeStream?.release()
+                    wakeStream = null
+                    level = 0f
+                    continue
+                }
+                if (!detectSilence && isDigitalSilence(pcm, n) && speakingWords == null &&
+                    synchronized(lock) { command == null && !capturing }) { level = 0f; continue }
                 val samples = FloatArray(n) { pcm[it] / 32768f }
                 // The room's noise is learnt only while waiting for the wake word, not from a command or Jarvis's own voice.
                 val waiting = speakingWords == null && synchronized(lock) { command == null && !capturing }
@@ -465,7 +482,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                 while (recent.size > 15) recent.removeFirst()
                 if (checkBargeIn(samples)) continue
                 val kws = spotter
-                if (kws != null && wakeEnabled && !(speakingWords != null && speakingSaysName)) {
+                if (kws != null && wakeEnabled && !muted && !(speakingWords != null && speakingSaysName)) {
                     val phrase = if (russian) "" else customWakePhrase
                     if (phrase != streamPhrase) {
                         wakeStream?.release()
@@ -489,7 +506,11 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                             }
                             recent.clear()
                             speechSinceWake = false
-                            main.post { if (alive(gen) && wakeEnabled) onWake() }
+                            main.post {
+                                if (!alive(gen)) return@post
+                                if (wakeEnabled && !muted && (speakingWords == null || !speakingSaysName)) onWake()
+                                else discardCapture()
+                            }
                             break
                         }
                     }
@@ -569,7 +590,9 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         speakingWords = null
         onBargeIn = null
         speechSinceWake = true
-        if (callback != null) main.post { if (!released) callback(false) }
+        main.post {
+            if (!released && !muted && callback != null) callback(false) else discardCapture()
+        }
         return true
     }
 
@@ -736,8 +759,8 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                     val one = letters(words[i])
                     val two = if (i + 1 < words.size) one + letters(words[i + 1]) else ""
                     when {
-                        one == "джарвис" || (one in RU_NAMES && (i == 0 || i == 1 && letters(words[0]) in greetings)) -> { cut = i + 1; break }
-                        two == "джарвис" || (i == 0 && two in RU_NAMES) -> { cut = i + 2; break }
+                        one in RU_NAMES && (i == 0 || i == 1 && letters(words[0]) in greetings) -> { cut = i + 1; break }
+                        two in RU_NAMES && (i == 0 || i == 1 && letters(words[0]) in greetings) -> { cut = i + 2; break }
                         one.length in 5..7 && one.all { it in 'a'..'z' } && editDistance(one, "jarvis") <= 1 -> { cut = i + 1; break }
                         two.length in 5..7 && two.all { it in 'a'..'z' } && editDistance(two, "jarvis") <= 1 -> { cut = i + 2; break } // "jar vis"
                     }

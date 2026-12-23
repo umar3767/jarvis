@@ -51,7 +51,7 @@
     <string name="change_wake_phrase">Change wake phrase</string>
     <string name="start_on_boot">Start when the phone turns on</string>
     <string name="interrupt_by_talking">Interrupt by talking</string>
-    <string name="interrupt_by_talking_hint">Talk over Jarvis, or say \"stop\", and it stops and listens. Keeps the microphone on while it speaks, with echo cancellation.</string>
+    <string name="interrupt_by_talking_hint">On Android 13 or later with a detected headset, say “stop”. With speakers or unknown output, use the stop button.</string>
     <string name="keep_listening">Keep listening after replies</string>
     <string name="keep_listening_hint">For a few seconds after answering, you can carry on without repeating the wake word.</string>
     <string name="section_permissions">Разрешения</string>
@@ -165,7 +165,7 @@
     <string name="help_ollama">On your computer, start Ollama with OLLAMA_HOST=0.0.0.0 so the phone can reach it, then enter your computer\'s IP address below. Use a model that supports tool calling.</string>
     <string name="help_openrouter">Get an API key at openrouter.ai/keys. Use any model ID listed on the site.</string>
     <string name="help_gemini">Get an API key at aistudio.google.com → Get API key. Leave the model as auto and Jarvis picks the newest supported Gemini model for your key, or type a model ID to choose one yourself.</string>
-    <string name="help_groq">Создайте личный ключ на console.groq.com/keys. Доступен бесплатный тариф.</string>
+    <string name="help_groq">Создайте личный ключ на console.groq.com/keys. Выберите модель из каталога или введите ID. Наличие модели не гарантирует бесплатную квоту.</string>
     <string name="help_custom">Any server with an OpenAI-compatible /chat/completions endpoint and tool calling.</string>
     <string name="skip_for_now">Пропустить</string>
     <string name="skip_activation">Открыть без активации</string>
@@ -247,4 +247,5 @@
     <string name="step_of">Step %1$d of %2$d\n\n%3$s</string>
     <string name="assistant_role">Системный ассистент</string>
     <string name="voice_pitch">Высота голоса %1$.2f×</string>
+    <string name="groq_catalog">Load Groq models</string>
 </resources>

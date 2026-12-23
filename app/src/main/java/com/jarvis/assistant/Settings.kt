@@ -22,7 +22,7 @@ data class ProviderPreset(
 )
 
 val PROVIDERS = listOf(
-    ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", true),
+    ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "", true),
     ProviderPreset("anthropic", "Claude (Anthropic)", ApiKind.ANTHROPIC, "https://api.anthropic.com", "claude-opus-5-5", true),
     ProviderPreset("openai", "OpenAI", ApiKind.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "gpt-5", true),
     ProviderPreset("lmstudio", "LM Studio (local)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:1234/v1", "local-model", false),
@@ -379,7 +379,14 @@ class Settings(context: Context) {
         get() = prefs.getString("last_greeting_date", null)
         set(v) = prefs.edit().putString("last_greeting_date", v).apply()
 
-    /** Speak a chat answer sentence by sentence as it is written, instead of waiting for the whole answer. */
+    var textOnly: Boolean
+        get() = prefs.getBoolean("text_only", false)
+        set(value) { prefs.edit().putBoolean("text_only", value).apply() }
+
+    var ttsEnabled: Boolean
+        get() = prefs.getBoolean("tts_enabled", true)
+        set(value) { prefs.edit().putBoolean("tts_enabled", value).apply() }
+
     var streamReplies: Boolean
         get() = prefs.getBoolean("stream_replies", true)
         set(v) = prefs.edit().putBoolean("stream_replies", v).apply()

@@ -171,11 +171,7 @@ class SettingsFragment : Fragment() {
                     }
                     Entry("Голос", voice) { details(ui.voiceTitle) }
                     Entry("Активация", if (settings.wakeWordEnabled) "Голос" else "Вручную") { details(ui.activationTitle) }
-                    SectionLabel("ИНТЕЛЛЕКТ")
-                    Entry("Провайдер", settings.primary()?.name ?: "Выбрать") { models() }
-                    Entry("API-ключ", if (settings.primary()?.apiKey.isNullOrBlank()) "Подключить" else "Изменить") { models() }
-                    SectionLabel("ПРИВАТНОСТЬ")
-                    @Composable fun MemorySwitch(label: String, initial: Boolean, save: (Boolean) -> Unit) {
+                    @Composable fun PreferenceSwitch(label: String, initial: Boolean, save: (Boolean) -> Unit) {
                         var enabled by remember { mutableStateOf(initial) }
                         Row(Modifier.fillMaxWidth().toggleable(enabled, role = Role.Switch) {
                             enabled = it
@@ -189,9 +185,18 @@ class SettingsFragment : Fragment() {
                         }
                         RuleLine()
                     }
-                    MemorySwitch("Журнал операций", settings.rememberTasks) { settings.rememberTasks = it }
-                    MemorySwitch("Запоминать предпочтения и привычки автоматически", settings.automaticMemory) { settings.automaticMemory = it }
-                    MemorySwitch("Передавать подходящие записи облачной модели", settings.shareMemoryWithCloud) { settings.shareMemoryWithCloud = it }
+                    PreferenceSwitch("Только текст · без микрофона и звука", settings.textOnly) {
+                        settings.switchedOn = false
+                        settings.textOnly = it
+                    }
+                    PreferenceSwitch("Озвучивать ответы в голосовом режиме", settings.ttsEnabled) { settings.ttsEnabled = it }
+                    SectionLabel("ИНТЕЛЛЕКТ")
+                    Entry("Провайдер", settings.primary()?.name ?: "Выбрать") { models() }
+                    Entry("API-ключ", if (settings.primary()?.apiKey.isNullOrBlank()) "Подключить" else "Изменить") { models() }
+                    SectionLabel("ПРИВАТНОСТЬ")
+                    PreferenceSwitch("Журнал операций", settings.rememberTasks) { settings.rememberTasks = it }
+                    PreferenceSwitch("Запоминать предпочтения и привычки автоматически", settings.automaticMemory) { settings.automaticMemory = it }
+                    PreferenceSwitch("Передавать подходящие записи облачной модели", settings.shareMemoryWithCloud) { settings.shareMemoryWithCloud = it }
                     Entry("Управление памятью", "Открыть") { startActivity(Intent(activity, MemoryActivity::class.java)) }
                     Entry("Разрешения", "Посмотреть") { details(ui.permissionsTitle) }
                 }

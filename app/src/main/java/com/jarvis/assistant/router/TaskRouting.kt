@@ -1,44 +1,34 @@
 package com.jarvis.assistant.router
 
-/**
- * Decides whether a request is only a question or small talk (answered by the chat model, which streams its reply) or
- * something to do on the phone. In the first versions every request went to phone control, which can also answer
- * questions; later only requests starting with a known verb did, so "find a CCNA course on YouTube", "message mum" or
- * "check my notifications" went to a chat model that cannot touch the phone. Now phone control is the default again,
- * and only a plain question that mentions nothing on the phone goes to chat.
- */
+/** Unknown speech is never sufficient authority to start a phone agent. */
 object TaskRouting {
-    private val OPENERS = setOf(
-        "кто", "что", "как", "где", "когда", "зачем", "почему", "сколько", "какой", "какая", "какие", "какое",
-        "объясни", "переведи", "расскажи", "посчитай", "привет", "здравствуйте", "спасибо", "ты", "напиши",
-        "what", "whats", "who", "whos", "why", "how", "when", "where", "which", "whose", "is", "are", "was", "were",
-        "do", "does", "did", "can", "could", "should", "would", "will", "tell", "explain", "define", "describe",
-        "calculate", "translate", "summarize", "summarise", "write", "hello", "hi", "thanks", "thank", "good",
-        "kya", "kaun", "kyun", "kyon", "kaise", "kab", "kahan", "kitna", "kitne", "kitni", "batao", "samjhao",
+    private val actions = setOf(
+        "позвони", "отправь", "открой", "удали", "запусти", "прочитай", "найди", "покажи", "нажми",
+        "ответь", "набери", "вернись", "пролистай", "включи", "выключи", "поставь", "скачай", "установи",
+        "перейди", "введи", "создай", "запиши", "закрой", "проверь", "закажи", "купи", "поставить",
+        "открыть", "отправить", "позвонить", "запустить", "переключи", "сделай",
+        "open", "find", "message", "check", "search", "subscribe", "watch", "reply", "like", "call",
+        "play", "send", "text", "download", "install", "tap", "click", "scroll", "type", "read", "set",
+        "turn", "delete", "navigate", "launch", "show", "go", "buy", "order", "post", "share", "close",
     )
+    private val polite = setOf("джарвис", "jarvis", "пожалуйста", "можешь", "ты", "мне", "давай",
+        "please", "could", "can", "would", "you")
 
-    /** Words that point at something on the phone: such a request needs phone control even when phrased as a question. */
-    private val PHONE_WORDS = setOf(
-        "позвони", "отправь", "открой", "удали", "запусти", "прочитай", "уведомления", "экране",
-        "screen", "notification", "notifications", "message", "messages", "whatsapp", "telegram", "instagram", "facebook",
-        "app", "apps", "settings", "setting", "youtube", "call", "calls", "contact", "contacts", "email", "emails", "mail",
-        "gmail", "inbox", "photo", "photos", "picture", "pictures", "gallery", "camera", "alarm", "reminder", "calendar",
-        "wifi", "bluetooth", "open", "play", "send", "text", "chat", "chats", "spotify", "maps", "chrome", "video",
-        "videos", "song", "songs", "music", "download", "downloads", "install", "tap", "click", "scroll", "type",
-        "phone", "volume", "brightness", "flashlight", "torch", "battery", "storage",
-        // Current information is looked up on the phone (a search), not guessed by the chat model.
-        "weather", "news", "score", "traffic", "price", "stock",
+    private val chatRequests = setOf(
+        "ответь на вопрос", "ответь мне", "покажи пример", "покажи решение", "покажи расчёт",
+        "сделай вывод", "сделай перевод", "сделай краткий пересказ", "проверь грамматику",
+        "создай рассказ", "создай стихотворение", "найди корень", "найди сумму", "найди разность",
+        "show me an example", "check my grammar", "find the square root",
     )
+    private val deviceQuestions = setOf("what s on my screen", "whats on my screen", "who messaged", "who called",
+        "what s the weather", "whats the weather", "what is the weather", "что на экране",
+        "кто мне звонил", "кто мне написал", "что в уведомлениях", "какая погода")
 
-    /** "messaged", "called", "playing": a phone word in any of its common forms. */
-    private fun mentionsPhone(w: String) = w in PHONE_WORDS ||
-        listOf("s", "d", "ed", "ing", "er").any { end -> w.endsWith(end) && w.dropLast(end.length) in PHONE_WORDS }
-
-    /** True when [text] is a question or chat that needs nothing done on the phone. */
     fun isConversation(text: String): Boolean {
-        val words = Lexicon.clean(text).removePrefix("джарвис ").split(' ').filter { it.isNotEmpty() }
-        if (words.isEmpty()) return false
-        if (words.any(::mentionsPhone)) return false
-        return words.first() in OPENERS
+        val words = Lexicon.clean(text).split(' ').dropWhile { it.isBlank() || it in polite }
+        val phrase = words.joinToString(" ")
+        fun matches(prefix: String) = phrase == prefix || phrase.startsWith("$prefix ")
+        if (words.firstOrNull() in actions) return chatRequests.any(::matches)
+        return deviceQuestions.none(::matches)
     }
 }

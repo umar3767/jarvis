@@ -51,7 +51,7 @@
     <string name="change_wake_phrase">Изменить фразу активации</string>
     <string name="start_on_boot">Запуск при включении устройства</string>
     <string name="interrupt_by_talking">Прерывать голосом</string>
-    <string name="interrupt_by_talking_hint">Начните говорить или скажите «Стоп». Во время ответов микрофон остаётся включённым.</string>
+    <string name="interrupt_by_talking_hint">На Android 13 и новее с распознанной гарнитурой можно сказать «Стоп». При выводе на динамик или неизвестном маршруте используйте кнопку остановки.</string>
     <string name="keep_listening">Продолжать диалог</string>
     <string name="keep_listening_hint">Несколько секунд после ответа можно говорить без фразы активации.</string>
     <string name="section_permissions">Разрешения</string>
@@ -165,7 +165,7 @@
     <string name="help_ollama">Настройте защищённое подключение к Ollama на компьютере и укажите адрес сервера.</string>
     <string name="help_openrouter">Создайте ключ на openrouter.ai/keys и укажите идентификатор модели из каталога.</string>
     <string name="help_gemini">Создайте ключ на aistudio.google.com через Get API key. Для автоматического выбора оставьте auto.</string>
-    <string name="help_groq">Создайте личный ключ на console.groq.com/keys. Доступен бесплатный тариф.</string>
+    <string name="help_groq">Создайте личный ключ на console.groq.com/keys. Выберите модель из каталога или введите ID. Наличие модели не гарантирует бесплатную квоту.</string>
     <string name="help_custom">Сервер с поддержкой /chat/completions и вызова инструментов по протоколу OpenAI.</string>
     <string name="skip_for_now">Пропустить</string>
     <string name="skip_activation">Открыть без активации</string>
@@ -247,4 +247,5 @@
     <string name="step_of">Шаг %1$d из %2$d\n\n%3$s</string>
     <string name="assistant_role">Системный ассистент</string>
     <string name="voice_pitch">Высота голоса %1$.2f×</string>
+    <string name="groq_catalog">Загрузить модели Groq</string>
 </resources>

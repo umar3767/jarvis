@@ -58,10 +58,7 @@ object AssistantSection {
             isChecked = true
             isEnabled = false
         }
-        view.findViewById<MaterialSwitch>(R.id.shareMemorySwitch).apply {
-            isChecked = settings.shareMemoryWithCloud
-            setOnCheckedChangeListener { _, checked -> settings.shareMemoryWithCloud = checked }
-        }
+        view.findViewById<View>(R.id.shareMemorySwitch).visibility = View.GONE
         if (isLite) {
             view.findViewById<View>(R.id.autoStartSwitch).visibility = View.GONE
             view.findViewById<View>(R.id.permissionsButton).visibility = View.GONE
@@ -88,16 +85,20 @@ object AssistantSection {
         val runtimeStatus = view.findViewById<TextView>(R.id.runtimeStatus)
         val runtimeButton = view.findViewById<MaterialButton>(R.id.runtimeButton)
         val runtime = EmbeddedRuntime.get(context)
+        if (!runtime.isSupported()) {
+            view.findViewById<View>(R.id.embeddedSwitch).visibility = View.GONE
+            view.findViewById<View>(R.id.mobileDownloadSwitch).visibility = View.GONE
+        }
         runtimeButton.setOnClickListener {
             if (runtime.status.phase == EmbeddedRuntime.Phase.DOWNLOADING) runtime.cancelDownload()
-            else runtime.startDownloadIfNeeded(settings.downloadModelOnMobile || true) // the user pressed the button
+            else runtime.startDownloadIfNeeded(settings.downloadModelOnMobile)
             view.postDelayed({ showRuntime(runtime, runtimeStatus, runtimeButton) }, 600)
         }
         // While this page is open, keep the download/runtime line up to date.
         val ticker = object : Runnable {
             override fun run() {
                 showRuntime(runtime, runtimeStatus, runtimeButton)
-                if (view.isAttachedToWindow) view.postDelayed(this, 1500)
+                if (view.isAttachedToWindow && runtime.isSupported()) view.postDelayed(this, 1500)
             }
         }
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {

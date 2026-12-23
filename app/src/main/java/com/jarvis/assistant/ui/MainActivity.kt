@@ -43,7 +43,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) {
             goTo(current.intValue)
             // Ask for anything Android lets an app request directly, every time it's missing.
-            if (!Setup.isDone(this, Setup.Item.MICROPHONE)) requestPermissions(Setup.PERMISSIONS, 1)
+            if (!settings.textOnly && !Setup.isDone(this, Setup.Item.MICROPHONE)) requestPermissions(Setup.PERMISSIONS, 1)
         }
     }
 

@@ -24,7 +24,10 @@ class TrackedTask(val id: Int, val text: String, val type: TaskType, val started
 
 data class CancelOutcome(val task: TrackedTask, val wasRunning: Boolean) {
     /** What can honestly be said about the cancel. Nothing is claimed to be undone. */
-    fun message(): String = when {
+    fun message(russian: Boolean = false): String = when {
+        russian && !wasRunning -> "Задача уже завершена."
+        russian && task.irreversibleDone -> "Остановлено. Часть действий уже выполнена, отменить их нельзя."
+        russian -> "Отменено."
         !wasRunning -> "That was already finished."
         task.irreversibleDone -> "I stopped the rest, but part of it was already done and I can't undo that."
         else -> "Cancelled."
@@ -88,7 +91,7 @@ class TaskBoard(private val now: () -> Long, private val keep: Int = 50) {
     @Synchronized
     fun duplicateOf(text: String, windowMs: Long): TrackedTask? {
         val key = normalize(text)
-        return tasks.lastOrNull { normalize(it.text) == key && (it.running || now() - it.startedAt < windowMs) && it.state != TaskState.CANCELLED }
+        return tasks.lastOrNull { normalize(it.text) == key && (it.running || (it === tasks.lastOrNull() && now() - it.startedAt < windowMs)) && it.state != TaskState.CANCELLED }
     }
 
     /** Is this task still wanted? Instant and background tasks are, unless cancelled; others only while they are the foreground one. */
@@ -102,8 +105,9 @@ class TaskBoard(private val now: () -> Long, private val keep: Int = 50) {
 
     /** One sentence about what is running, for "what are you doing?". */
     @Synchronized
-    fun describeRunning(): String {
+    fun describeRunning(russian: Boolean = false): String {
         val r = tasks.filter { it.running }
+        if (russian) return if (r.isEmpty()) "Нет активных задач." else "Активных задач — ${r.size}."
         if (r.isEmpty()) return "Nothing is running right now."
         return r.joinToString(" ") { t ->
             val where = if (t.background) "in the background" else "now"

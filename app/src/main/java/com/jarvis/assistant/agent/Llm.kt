@@ -59,19 +59,19 @@ object Llm {
 
     // Never surface SDK exceptions, HTTP bodies or a provider's arbitrary validation reply.
     fun failure(error: Throwable): String = when {
-        error is RateLimited -> "Лимит запросов исчерпан. Повторите позже."
+        error is RateLimited || error.message?.startsWith("HTTP 429 ") == true -> "Лимит запросов исчерпан. Повторите позже."
         error.message?.startsWith("HTTP 401 ") == true -> "Проверьте API-ключ."
         error.message?.startsWith("HTTP 403 ") == true -> "Провайдер отказал в доступе. Проверьте разрешения ключа."
-        error.message?.startsWith("HTTP 404 ") == true -> "Модель или адрес недоступны."
+        error.message?.startsWith("HTTP 404 ") == true -> "Модель или адрес не найдены. Проверьте ID модели и адрес сервера."
+        error.message?.startsWith("HTTP 5") == true -> "Сервис провайдера временно недоступен."
         error is java.net.SocketTimeoutException -> "Время ожидания ответа истекло."
         else -> "Не удалось получить ответ. Проверьте соединение и настройки модели."
     }
 
     /** Sends a tiny request to check the address, key and model. Never exposes provider output. */
     fun test(config: ProviderConfig) {
-        val ping = ToolSpec("ping", "Reply received.", obj("ok" to bool("Always true."), required = listOf("ok")))
-        val turn = newSession(config, "You are being tested. Reply with the single word OK.", listOf(ping)).send("Say OK.", emptyList())
-        check(turn.text.isNotBlank() || turn.toolCalls.isNotEmpty())
+        val turn = newSession(config, "Reply with the single word OK.", emptyList()).send("Say OK.", emptyList())
+        check(turn.text.isNotBlank() && turn.toolCalls.isEmpty())
     }
 
     fun newSession(config: ProviderConfig, system: String, tools: List<ToolSpec>): ChatSession {

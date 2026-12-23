@@ -7,6 +7,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [35])
 class SentenceChunkerTest {
     private fun stream(c: SentenceChunker, text: String, step: Int = 3): List<String> {
         val out = ArrayList<String>()
@@ -124,5 +126,27 @@ class SentenceChunkerTest {
         streamer.whenDone { doneCalled = true }
         assertTrue(doneCalled)
         assertNull(null)
+    }
+
+    @Test fun rejectsInvalidFramesAndUnrequestedTools() {
+        for (payload in listOf("{", """{"error":{"message":"private"}}""",
+            """{"choices":[{"delta":{"tool_calls":[{}]}}]}""",
+            """{"choices":[{"delta":{"content":123}}]}""",
+            """{"choices":[{"delta":{},"finish_reason":"length"}]}""")) {
+            assertTrue(runCatching { SseParser.parseLine("data: $payload") }.isFailure)
+        }
+        assertEquals(SseParser.Event.Other, SseParser.parseLine("""data: {"choices":[{"delta":{"extra":{"content":"ignore"}}}]}"""))
+        assertEquals(SseParser.Event.Text("Да", true),
+            SseParser.parseLine("""data: {"choices":[{"delta":{"content":"Да"},"finish_reason":"stop"}]}"""))
+    }
+
+    @Test fun catalogFiltersNonChatAndInactiveModelsWithoutChoosingForUser() {
+        val catalog = com.jarvis.assistant.ai.GroqCatalog
+        assertEquals(listOf("openai/gpt-oss-120b"), catalog.parse("""{"data":[
+            {"id":"openai/gpt-oss-120b"},{"id":"openai/gpt-oss-120b"},{"id":"llama-guard-3"},
+            {"id":"llama-3","active":false},{"id":"qwen-tts"},{"id":"whisper-large"},
+            {"id":"openai/gpt-oss-safeguard-20b"},{"id":"qwen bad"}]}"""))
+        assertTrue(catalog.parse("""{"data":[]}""").isEmpty())
+        assertTrue(runCatching { catalog.parse("{}") }.isFailure)
     }
 }

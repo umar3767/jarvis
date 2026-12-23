@@ -31,6 +31,7 @@ class OpenAiCompatibleSession(
 
     /** A server on this phone: fail fast when it is down, give it time when it is busy reading a long prompt. */
     private val onPhone = Endpoints.isLoopback(config.baseUrl)
+    private val toolNames = toolSpecs.map { it.name }.toSet()
     private val withTools = toolSpecs.isNotEmpty()
 
     // One shared client (connection pool and threads); only the timeouts differ per session.
@@ -97,13 +98,16 @@ class OpenAiCompatibleSession(
             val response = execute(stream = false)
             val headersAt = SystemClock.elapsedRealtime()
             response.use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.peekBody(2L * 1024 * 1024 + 1).use {
+                    if (it.contentLength() > 2L * 1024 * 1024) throw IOException("Oversized reply")
+                    it.string()
+                }
                 val bodyReadAt = SystemClock.elapsedRealtime()
                 val parsed = JSONObject(text)
                 val parsedAt = SystemClock.elapsedRealtime()
                 Log.i(
                     "JarvisTiming",
-                    "provider=${config.preset.label} model=$model " +
+                    "provider=${config.preset.label} " +
                         "headers=${headersAt - requestStartedAt}ms " +
                         "body=${bodyReadAt - headersAt}ms " +
                         "json=${parsedAt - bodyReadAt}ms " +
@@ -120,15 +124,19 @@ class OpenAiCompatibleSession(
         val calls = mutableListOf<ToolCall>()
         val rawCalls = message.optJSONArray("tool_calls")
         if (rawCalls != null) {
+            if (rawCalls.length() > 0 && choice.optString("finish_reason") in setOf("length", "content_filter"))
+                throw IOException("Incomplete tool call")
             for (i in 0 until rawCalls.length()) {
                 val c = rawCalls.getJSONObject(i)
                 // Some local servers omit ids; the follow-up tool message needs one either way.
                 if (c.optString("id").isBlank()) c.put("id", "call_" + UUID.randomUUID().toString().take(8))
                 val fn = c.getJSONObject("function")
+                if (fn.getString("name") !in toolNames || calls.any { it.id == c.getString("id") })
+                    throw IOException("Unexpected tool call")
                 val args = when (val a = fn.opt("arguments")) {
                     is JSONObject -> a
-                    is String -> runCatching { JSONObject(a.ifBlank { "{}" }) }.getOrElse { JSONObject() }
-                    else -> JSONObject()
+                    is String -> JSONObject(a)
+                    else -> throw IOException("Invalid tool arguments")
                 }
                 calls += ToolCall(c.getString("id"), fn.getString("name"), args)
             }
@@ -138,7 +146,7 @@ class OpenAiCompatibleSession(
             .apply { if (rawCalls != null && rawCalls.length() > 0) put("tool_calls", rawCalls) }
 
         val finish = choice.optString("finish_reason")
-        val note = if (finish == "length") "Response was cut off (max tokens)." else null
+        val note = if (finish == "length") "Ответ прерван из-за ограничения длины." else null
         return AssistantTurn(message.optString("content", "").takeUnless { message.isNull("content") } ?: "", calls, note)
     }
 
@@ -173,22 +181,27 @@ class OpenAiCompatibleSession(
         val text = StringBuilder()
         try {
             execute(stream = true).use { resp ->
-                val reader = (resp.body ?: throw IOException("Empty response")).byteStream().bufferedReader()
+                val source = (resp.body ?: throw IOException("Empty response")).source()
+                var remaining = 4L * 1024 * 1024
                 while (true) {
                     if (cancelled.get()) throw IOException("Cancelled")
-                    val line = reader.readLine() ?: break
+                    val line = source.readUtf8LineStrict(minOf(remaining, 256L * 1024))
+                    remaining -= line.length + 1L
+                    if (remaining <= 0) throw IOException("Oversized stream")
                     val event = SseParser.parseLine(line)
                     if (event is SseParser.Event.Done) break
                     if (event is SseParser.Event.Text) {
                         if (text.isEmpty()) firstTokenAt = SystemClock.elapsedRealtime()
                         text.append(event.text)
                         onText(event.text)
+                        if (event.final) break
                     }
                 }
             }
         } finally {
             activeCall.set(null)
         }
+        if (text.isBlank() || cancelled.get()) throw IOException("No complete answer")
         val now = SystemClock.elapsedRealtime()
         Log.i("JarvisTiming", "stream provider=${config.preset.label} firstToken=${if (firstTokenAt > 0) firstTokenAt - startedAt else -1}ms total=${now - startedAt}ms chars=${text.length}")
         messages += JSONObject().put("role", "assistant").put("content", text.toString())
@@ -234,7 +247,7 @@ class OpenAiCompatibleSession(
                 val wait = limit.retryAfterMs ?: DEFAULT_RATE_WAIT_MS
                 if (!limit.perDay && waits == 0 && wait <= MAX_RATE_WAIT_MS) {
                     response.close()
-                    status?.invoke("Rate limit reached, trying again in ${(wait + 999) / 1000} seconds…")
+                    status?.invoke("Лимит запросов. Повтор через ${(wait + 999) / 1000} с…")
                     pause(wait)
                     waits++
                     continue

@@ -51,7 +51,7 @@
     <string name="change_wake_phrase">जगाने वाला वाक्य बदलें</string>
     <string name="start_on_boot">फ़ोन चालू होने पर शुरू करें</string>
     <string name="interrupt_by_talking">बोलकर बीच में रोकें</string>
-    <string name="interrupt_by_talking_hint">Jarvis के बोलते समय बोलें या \"stop\" कहें, वह रुककर सुनने लगेगा। उसके बोलते समय माइक्रोफ़ोन इको कैंसलेशन के साथ चालू रहता है।</string>
+    <string name="interrupt_by_talking_hint">Android 13 या इसके बाद के संस्करण में पहचाने गए हेडसेट के साथ “stop” कहें। स्पीकर या अज्ञात आउटपुट पर रोकें बटन का उपयोग करें।</string>
     <string name="keep_listening">जवाब के बाद भी सुनते रहें</string>
     <string name="keep_listening_hint">जवाब देने के बाद कुछ सेकंड तक आप जगाने वाला शब्द दोहराए बिना बात जारी रख सकते हैं।</string>
     <string name="section_permissions">अनुमतियां</string>
@@ -247,4 +247,5 @@
     <string name="step_of">कदम %1$d / %2$d\n\n%3$s</string>
     <string name="assistant_role">Системный ассистент</string>
     <string name="voice_pitch">Высота голоса %1$.2f×</string>
+    <string name="groq_catalog">Groq मॉडल लोड करें</string>
 </resources>

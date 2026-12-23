@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   LLAMA_CPP_REF: b12099
@@ -34,6 +35,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check patch and scan sources for secrets
+        run: |
+          git diff --check HEAD^ HEAD
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir . --redact --no-banner
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
@@ -88,7 +100,10 @@ jobs:
             flavor=${edition,,}
             cp "$flavor/debug/app-$flavor-arm64-v8a-debug.apk" "downloads/JARVIS-$edition-ARM64.apk"
             cp "$flavor/debug/app-$flavor-universal-debug.apk" "downloads/JARVIS-$edition-Universal.apk"
+            cmp "$flavor/debug/app-$flavor-arm64-v8a-debug.apk" "downloads/JARVIS-$edition-ARM64.apk"
+            cmp "$flavor/debug/app-$flavor-universal-debug.apk" "downloads/JARVIS-$edition-Universal.apk"
           done
+          test "$(find downloads -mindepth 1 | wc -l)" -eq 4
           (cd downloads && sha256sum *.apk) > SHA256SUMS
           sha256sum */debug/*-{armeabi-v7a,x86_64}-debug.apk >> SHA256SUMS
 
@@ -136,7 +151,23 @@ jobs:
             app/build/outputs/apk/*/debug/*-armeabi-v7a-debug.apk
             app/build/outputs/apk/*/debug/*-x86_64-debug.apk
 
+      - name: Verify published APK archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd app/build/outputs/apk/downloads
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" > "$RUNNER_TEMP/artifacts.json"
+          for file in JARVIS-*.apk; do
+            id=$(jq -er --arg name "${file%.apk}" '.artifacts[] | select(.name == $name) | .id' "$RUNNER_TEMP/artifacts.json")
+            zip="$RUNNER_TEMP/$id.zip"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip"
+            test "$(unzip -Z1 "$zip")" = "$file"
+            unzip -p "$zip" "$file" | cmp "$file" -
+            echo "::notice::Verified $file in artifact $id"
+          done
+
       - name: Unit tests and lint
+        if: always()
         run: ./gradlew testFullDebugUnitTest testLiteDebugUnitTest lintFullDebug lintLiteDebug --continue
 
       - name: Report test counts

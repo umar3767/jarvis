@@ -149,10 +149,10 @@ class FastActionExecutor(
         is FastCommand.SetTimer -> setTimer(cmd)
         is FastCommand.Dial -> {
             val ok = startIntent(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(cmd.number))))
-            Result(true, ok, if (ok) "The dialer is open with that number. Tap call to place it." else "I couldn't open the dialer.")
+            Result(true, ok, if (ok) "Открыл номер. Нажмите кнопку вызова, чтобы позвонить." else "Не удалось открыть набор номера.")
         }
         is FastCommand.CallContact -> callContact(cmd.name, canAct, asker)
-        is FastCommand.PlayYouTube -> if (settings.aiMode == AiMode.OFFLINE) Result(true, false, "YouTube search requires an online mode.") else playYouTube(cmd.query, recordStep, canAct)
+        is FastCommand.PlayYouTube -> if (settings.aiMode == AiMode.OFFLINE) Result(true, false, "Для поиска на YouTube нужен онлайн-режим.") else playYouTube(cmd.query, recordStep, canAct)
         is FastCommand.TapText -> withPhoneControl { svc ->
             val msg = svc.tapByText(cmd.text, canAct)
             Result(true, msg.startsWith("Tapped"), if (msg.startsWith("Tapped")) "Готово." else msg, irreversible = msg == "Tapped by you.")
@@ -163,11 +163,11 @@ class FastActionExecutor(
         }
         FastCommand.Screenshot -> withPhoneControl { svc ->
             val msg = svc.pressKey("screenshot")
-            Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Taking a screenshot." else "I couldn't take a screenshot.")
+            Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Делаю снимок экрана." else "Не удалось сделать снимок экрана.")
         }
         FastCommand.LockScreen -> withPhoneControl { svc ->
             val msg = svc.pressKey("lock")
-            Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Locking the screen." else "I couldn't lock the screen.")
+            Result(true, msg.startsWith("Pressed"), if (msg.startsWith("Pressed")) "Блокирую экран." else "Не удалось заблокировать экран.")
         }
         is FastCommand.Ask -> ask(cmd.kind)
         is FastCommand.SetMode -> setMode(cmd.mode)
@@ -217,7 +217,7 @@ class FastActionExecutor(
         if (m.how in setOf("sound", "fuzzy")) {
             val answer = asker?.invoke("Открыть ${entry.label}?")
             if (!SensitiveActions.isYes(answer)) return Result(true, false, "Отменено.")
-            if (!canAct()) return Result(true, false, "Task stopped.")
+            if (!canAct()) return Result(true, false, "Задача остановлена.")
             learnAlias(query, entry)
         }
         return launchApp(entry, m.how, canAct)
@@ -225,7 +225,7 @@ class FastActionExecutor(
 
     private fun launchApp(entry: AppEntry, how: String, canAct: () -> Boolean): Result {
         val svc = a11y
-        if (!canAct()) return Result(true, false, "Task stopped.")
+        if (!canAct()) return Result(true, false, "Задача остановлена.")
         val started = if (svc != null) svc.openPackage(entry.packageName, entry.activity) else startLaunchIntent(entry.packageName)
         if (!started) return Result(true, false, "Не удалось открыть ${entry.label}.", entry, how)
         if (svc == null) {
@@ -362,13 +362,13 @@ class FastActionExecutor(
     // ---- Search, settings, clock ----
 
     private fun webSearch(cmd: FastCommand.WebSearch): Result {
-        if (settings.aiMode == AiMode.OFFLINE) return Result(true, false, "Web search requires an online mode.")
+        if (settings.aiMode == AiMode.OFFLINE) return Result(true, false, "Для поиска в интернете нужен онлайн-режим.")
         val q = URLEncoder.encode(cmd.query, "UTF-8")
         val youtube = cmd.site == "youtube"
         val url = if (youtube) "https://www.youtube.com/results?search_query=$q" else "https://www.google.com/search?q=$q"
         val ok = startIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         val where = if (youtube) "YouTube" else "Google"
-        return Result(true, ok, if (ok) "Searching $where for ${cmd.query}." else "I couldn't start the search.")
+        return Result(true, ok, if (ok) "Ищу в $where по запросу «${cmd.query}»." else "Не удалось начать поиск.")
     }
 
     private fun openSettings(cmd: FastCommand.OpenSettings): Result {
@@ -391,12 +391,11 @@ class FastActionExecutor(
             else -> AndroidSettings.ACTION_SETTINGS
         }
         val ok = startIntent(Intent(action)) || startIntent(Intent(AndroidSettings.ACTION_SETTINGS))
-        val name = cmd.page.replaceFirstChar { it.uppercase() }
         return when {
-            !ok -> Result(true, false, "I couldn't open settings.")
+            !ok -> Result(true, false, "Не удалось открыть настройки.")
             cmd.page == "settings" -> Result(true, true, "Открываю настройки.")
-            cmd.toggleRequested -> Result(true, true, "Android doesn't let apps switch $name directly, so I opened its settings.")
-            else -> Result(true, true, "Opening $name settings.")
+            cmd.toggleRequested -> Result(true, true, "Android не разрешает переключить параметр напрямую. Открыл настройки.")
+            else -> Result(true, true, "Открываю настройки.")
         }
     }
 
@@ -434,26 +433,26 @@ class FastActionExecutor(
         if (!installed) {
             val url = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(query, "UTF-8")
             val ok = startIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            return Result(true, ok, if (ok) "YouTube isn't installed, so I searched for $query in the browser. I can't start playback there." else "I couldn't open YouTube.")
+            return Result(true, ok, if (ok) "YouTube не установлен. Открыл поиск в браузере. Выберите видео вручную." else "Не удалось открыть YouTube.")
         }
         val search = Intent(Intent.ACTION_SEARCH).setPackage(YouTubeAction.packageName).putExtra(android.app.SearchManager.QUERY, query)
-        if (!svc.launch(search)) return Result(true, false, "I couldn't open YouTube's search.")
+        if (!svc.launch(search)) return Result(true, false, "Не удалось открыть поиск YouTube.")
         recordStep("Requested a search in YouTube.")
         if (!svc.waitForForeground(YouTubeAction.packageName, 6_000)) {
-            return Result(true, false, "I asked YouTube to search for $query, but I couldn't confirm that it opened.")
+            return Result(true, false, "Запрос отправлен. Не удалось проверить запуск YouTube.")
         }
         recordStep("Opened YouTube.")
         val pick = waitForResult(svc, YouTubeAction, 8_000)
-            ?: return Result(true, false, "YouTube is showing results for $query, but I couldn't pick a video myself. It's on the screen.")
+            ?: return Result(true, false, "Результаты на экране. Выберите видео вручную.")
         recordStep("Found a video in the search results.")
-        if (!canAct()) return Result(true, false, "Task stopped.")
+        if (!canAct()) return Result(true, false, "Задача остановлена.")
         val tapped = svc.tapVideoResult(pick.first, pick.second)
-        if (!tapped.startsWith("Tapped")) return Result(true, false, "I found a video but couldn't tap it.")
+        if (!tapped.startsWith("Tapped")) return Result(true, false, "Нашёл видео, но открыть его не удалось.")
         val am = app.getSystemService(AudioManager::class.java)
         recordStep("Tapped the video.")
         val title = pick.second
-        return if (waitUntil(9_000) { am.isMusicActive }) Result(true, true, "Playing $title.")
-        else Result(true, false, "I opened $title, but I can't confirm that it's playing. It may be loading or showing an ad.")
+        return if (waitUntil(9_000) { am.isMusicActive }) Result(true, true, "Воспроизвожу «$title».")
+        else Result(true, false, "Открыл «$title». Не удалось подтвердить воспроизведение.")
     }
 
     /** Reads the screen every half second until [action] finds a result to tap. Returns the element id and a title. */
@@ -479,29 +478,29 @@ class FastActionExecutor(
     }
 
     private fun callContact(name: String, canAct: () -> Boolean, asker: ((String) -> String?)?): Result {
-        if (isLite) return Result(true, false, "Contact calls are unavailable in Jarvis Lite.")
+        if (isLite) return Result(true, false, "Звонки по имени контакта доступны только в Full.")
         if (!resolver.hasContactsPermission()) {
             askForPermissions()
-            return Result(true, false, "I need permission to read your contacts before I can call $name. I've opened the permission screen.")
+            return Result(true, false, "Для звонка по имени нужен доступ к контактам.")
         }
         val match = ContactMatcher.find(name, resolver.contacts())
         val contact: ContactEntry = when {
-            match.matches.isEmpty() -> return Result(true, false, "I couldn't find anyone called $name in your contacts.")
+            match.matches.isEmpty() -> return Result(true, false, "Такого имени нет в контактах.")
             match.ambiguous -> {
-                val options = match.matches.joinToString(" or ") { it.name }
-                if (asker == null) return Result(true, false, "$name matches $options. Please say the full name.")
-                val answer = asker("Which one: $options?")
+                val options = match.matches.joinToString(" или ") { it.name }
+                if (asker == null) return Result(true, false, "Подходят $options. Уточните полное имя.")
+                val answer = asker("Кому позвонить? $options?")
                 ContactMatcher.pick(answer.orEmpty(), match.matches)
-                    ?: return Result(true, false, "I'm not sure which one you meant, so I haven't called anyone.")
+                    ?: return Result(true, false, "Не удалось уточнить имя. Вызов отменён.")
             }
             else -> match.matches.single()
         }
-        val number = ContactMatcher.bestNumber(contact) ?: return Result(true, false, "${contact.name} has no phone number saved.")
+        val number = ContactMatcher.bestNumber(contact) ?: return Result(true, false, "У контакта нет номера телефона.")
 
         if (asker == null) return dialInstead(contact, number)
         val answer = asker("Позвонить ${ContactMatcher.describe(contact, number)} по номеру ${number.number}?")
         if (!SensitiveActions.isYes(answer)) return Result(true, false, "Вызов отменён.")
-        if (!canAct()) return Result(true, false, "Task stopped.")
+        if (!canAct()) return Result(true, false, "Задача остановлена.")
         return placeCall(contact, number)
     }
 
@@ -509,7 +508,7 @@ class FastActionExecutor(
 
     private fun dialInstead(contact: ContactEntry, number: PhoneNumber): Result {
         val ok = startIntent(Intent(Intent.ACTION_DIAL, uriFor(number)))
-        return Result(true, ok, if (ok) "I opened the dialer with ${contact.name}'s number. Tap call to place it." else "I couldn't open the dialer.")
+        return Result(true, ok, if (ok) "Номер выбран. Нажмите кнопку вызова, чтобы позвонить." else "Не удалось открыть набор номера.")
     }
 
     // CALL_PHONE is checked through ContactResolver.hasCallPermission() just below; lint cannot see through that.
@@ -518,14 +517,14 @@ class FastActionExecutor(
         if (!resolver.hasCallPermission()) {
             askForPermissions()
             val r = dialInstead(contact, number)
-            return r.copy(message = if (r.success) "I'm not allowed to place calls yet, so I opened the dialer with ${contact.name}'s number. Tap call." else r.message)
+            return r.copy(message = if (r.success) "Нет разрешения на звонки. Нажмите кнопку вызова вручную." else r.message)
         }
-        if (!startIntent(Intent(Intent.ACTION_CALL, uriFor(number)))) return Result(true, false, "I couldn't start the call to ${contact.name}.")
+        if (!startIntent(Intent(Intent.ACTION_CALL, uriFor(number)))) return Result(true, false, "Не удалось начать вызов.")
         if (!resolver.hasPhoneStatePermission()) {
-            return Result(true, true, "I've asked Android to call ${contact.name}. I can't confirm that it connected.", irreversible = true)
+            return Result(true, true, "Команда передана Android. Соединение не подтверждено.", irreversible = true)
         }
-        return if (waitUntil(7_000) { resolver.inCall() }) Result(true, true, "Calling ${contact.name}.", irreversible = true)
-        else Result(true, false, "I asked Android to call ${contact.name}, but the call didn't start.", irreversible = true)
+        return if (waitUntil(7_000) { resolver.inCall() }) Result(true, true, "Набираю номер.", irreversible = true)
+        else Result(true, false, "Не удалось подтвердить начало вызова.", irreversible = true)
     }
 
     // ---- Things Jarvis can answer itself ----
@@ -553,25 +552,26 @@ class FastActionExecutor(
 
     private fun runtimeControl(action: RuntimeAction): Result {
         val rt = EmbeddedRuntime.get(app)
-        if (!rt.isSupported()) return Result(true, false, "This build doesn't include the on-device model runtime.")
+        if (!rt.isSupported()) return Result(true, false, "В этой сборке нет встроенного движка.")
         val s = rt.status
         return when (action) {
             RuntimeAction.DOWNLOAD -> when {
-                rt.hasModel() -> Result(true, true, "The on-device model is already installed.")
-                s.phase == EmbeddedRuntime.Phase.DOWNLOADING -> Result(true, true, "It's already downloading${if (s.percent >= 0) ", ${s.percent} percent done" else ""}.")
+                settings.aiMode == AiMode.OFFLINE -> Result(true, false, "В автономном режиме загрузка недоступна.")
+                rt.hasModel() -> Result(true, true, "Модель уже установлена.")
+                s.phase == EmbeddedRuntime.Phase.DOWNLOADING -> Result(true, true, "Загрузка уже идёт${if (s.percent >= 0) ", ${s.percent} %" else ""}.")
                 else -> {
-                    rt.startDownloadIfNeeded(allowMobileData = true) // the user asked for it explicitly
-                    Result(true, true, "Starting the download of the on-device model, about 1 gigabyte. I'll tell you when it's ready.")
+                    rt.startDownloadIfNeeded(allowMobileData = settings.downloadModelOnMobile)
+                    Result(true, true, "Запрошена загрузка модели объёмом около гигабайта.")
                 }
             }
             RuntimeAction.STATUS -> Result(true, true, when (s.phase) {
-                EmbeddedRuntime.Phase.RUNNING -> "The on-device model is running."
-                EmbeddedRuntime.Phase.STARTING -> "The on-device model is starting."
-                EmbeddedRuntime.Phase.DOWNLOADING -> "The on-device model is downloading${if (s.percent >= 0) ", ${s.percent} percent" else ""}."
-                EmbeddedRuntime.Phase.NO_MODEL -> "The on-device model isn't downloaded yet. Say download the offline model."
-                EmbeddedRuntime.Phase.FAILED -> "The on-device model has a problem. ${s.detail}"
-                EmbeddedRuntime.Phase.STOPPED -> "The on-device model is installed and will start when needed."
-                EmbeddedRuntime.Phase.NO_BINARY -> "This build doesn't include the on-device model runtime."
+                EmbeddedRuntime.Phase.RUNNING -> "Модель запущена."
+                EmbeddedRuntime.Phase.STARTING -> "Модель запускается."
+                EmbeddedRuntime.Phase.DOWNLOADING -> "Модель загружается${if (s.percent >= 0) ", ${s.percent} %" else ""}."
+                EmbeddedRuntime.Phase.NO_MODEL -> "Модель ещё не загружена."
+                EmbeddedRuntime.Phase.FAILED -> "Не удалось запустить модель."
+                EmbeddedRuntime.Phase.STOPPED -> "Модель установлена и запустится при необходимости."
+                EmbeddedRuntime.Phase.NO_BINARY -> "В этой сборке нет встроенного движка."
             })
         }
     }

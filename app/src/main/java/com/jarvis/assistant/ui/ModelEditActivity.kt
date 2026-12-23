@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.core.widget.doAfterTextChanged
 import com.jarvis.assistant.ai.AiMode
+import com.jarvis.assistant.ai.GroqCatalog
 import com.jarvis.assistant.ai.Endpoints
 import com.jarvis.assistant.ai.GeminiModels
 import androidx.appcompat.app.AppCompatActivity
@@ -38,6 +39,8 @@ class ModelEditActivity : AppCompatActivity() {
         ui.delete.visibility = if (existing == null) View.GONE else View.VISIBLE
         ui.back.setOnClickListener { finish() }
         ui.delete.setOnClickListener { confirmDelete() }
+        ui.catalog.setOnClickListener { catalog() }
+        ui.apiKey.doAfterTextChanged { resetCatalog() }
         ui.testButton.setOnClickListener { test() }
         ui.saveButton.setOnClickListener { save() }
 
@@ -87,6 +90,7 @@ class ModelEditActivity : AppCompatActivity() {
     }
 
     private fun showFieldsFor(p: ProviderPreset) {
+        ui.catalog.visibility = if (p.id == "groq") View.VISIBLE else View.GONE
         val local = p.id in setOf("lmstudio", "ollama", "custom")
         // Cloud providers have a fixed address, so only local/custom servers show it.
         ui.baseUrlLayout.visibility = if (local) View.VISIBLE else View.GONE
@@ -102,7 +106,7 @@ class ModelEditActivity : AppCompatActivity() {
         ui.name.error = null
         val url = if (preset.needsKey) preset.defaultBaseUrl else ui.baseUrl.text.toString().trim().ifBlank { preset.defaultBaseUrl }
         if (!Endpoints.secure(url)) {
-            ui.baseUrlLayout.error = "Use an HTTPS address with a trusted certificate."
+            ui.baseUrlLayout.error = "Используйте HTTPS с доверенным сертификатом."
             return null
         }
         ui.baseUrlLayout.error = null
@@ -126,6 +130,61 @@ class ModelEditActivity : AppCompatActivity() {
         )
     }
 
+    // Editor-local cache. Never persisted or shared between credentials.
+    private var pending: okhttp3.Call? = null
+    private var cached: List<String>? = null
+    private var expires = 0L
+
+    private fun resetCatalog() {
+        pending?.cancel()
+        pending = null
+        cached = null
+        ui.catalog.isEnabled = true
+        ui.catalog.setText(R.string.groq_catalog)
+        ui.testResult.visibility = View.GONE
+    }
+
+    override fun onDestroy() {
+        pending?.cancel()
+        pending = null
+        super.onDestroy()
+    }
+
+    private fun catalog() {
+        fun error(message: String) {
+            ui.testResult.visibility = View.VISIBLE
+            ui.testResult.setTextColor(color(R.color.danger))
+            ui.testResult.text = message
+        }
+        fun choose(ids: List<String>) {
+            if (ids.isEmpty()) return error("Подходящих моделей не найдено. Введите ID вручную.")
+            MaterialAlertDialogBuilder(this).setTitle("Groq · проверьте квоту своего тарифа")
+                .setItems(ids.toTypedArray()) { _, i -> ui.model.setText(ids[i]) }.show()
+        }
+        if (settings.aiMode == AiMode.OFFLINE) return error(getString(R.string.mode_offline_hint))
+        if (preset.id != "groq" || pending != null) return
+        val key = ui.apiKey.text.toString().trim()
+        if (!Llm.validKey(key)) return error("Введите корректный личный API-ключ Groq.")
+        if (android.os.SystemClock.elapsedRealtime() < expires) cached?.let { return choose(it) }
+        val call = GroqCatalog.request(key)
+        pending = call
+        ui.catalog.isEnabled = false
+        ui.catalog.setText(R.string.testing)
+        Thread {
+            val result = runCatching { GroqCatalog.fetch(call) }
+            runOnUiThread {
+                if (isDestroyed || isFinishing || call !== pending) return@runOnUiThread
+                resetCatalog()
+                if (settings.aiMode == AiMode.OFFLINE) return@runOnUiThread
+                result.onSuccess {
+                    cached = it
+                    expires = android.os.SystemClock.elapsedRealtime() + 300_000L
+                    choose(it)
+                }.onFailure { error(Llm.failure(it) + " Можно ввести ID вручную.") }
+            }
+        }.start()
+    }
+
     private fun test() {
         if (settings.aiMode == AiMode.OFFLINE) {
             ui.testResult.visibility = View.VISIBLE
@@ -140,8 +199,11 @@ class ModelEditActivity : AppCompatActivity() {
         Thread {
             val result = runCatching { Llm.test(profile.toConfig()) }
             runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
                 ui.testButton.isEnabled = true
                 ui.testButton.setText(R.string.test_connection)
+                if (profile.providerId != preset.id || profile.model != ui.model.text.toString().trim().ifBlank { GeminiModels.AUTO } ||
+                    profile.apiKey != ui.apiKey.text.toString().trim()) return@runOnUiThread
                 ui.testResult.visibility = View.VISIBLE
                 result.onSuccess {
                     ui.testResult.setTextColor(color(R.color.ok))

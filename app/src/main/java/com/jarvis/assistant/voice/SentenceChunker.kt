@@ -71,7 +71,7 @@ class ReplyStreamer(
         private set
 
     fun onDelta(delta: String) = runOnMain {
-        if (!cancelled) { queue.addAll(chunker.feed(delta)); pump() }
+        if (!cancelled && !finished) { queue.addAll(chunker.feed(delta)); pump() }
     }
 
     /** The stream ended: whatever is left is spoken too. */
@@ -111,7 +111,14 @@ class ReplyStreamer(
         if (next != null) {
             speaking = true
             spoken++
-            speak(next) { speaking = false; pump() }
+            var acknowledged = false
+            speak(next) {
+                if (!acknowledged && !cancelled) {
+                    acknowledged = true
+                    speaking = false
+                    pump()
+                }
+            }
             prepareNext() // after speak, which drops anything prepared earlier
             return
         }

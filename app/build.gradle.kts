@@ -144,11 +144,16 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Claude (official Anthropic Java SDK)
     implementation("com.anthropic:anthropic-java:2.34.0")
+    // Align the SDK's Jackson modules on the patched 2.18 line.
+    implementation(platform("com.fasterxml.jackson:jackson-bom:2.18.13"))
     // Kokoro voice, "Hey Jarvis" and offline speech recognition: the official sherpa-onnx Android build,
     // downloaded on the first build (too big to keep in git).
     implementation(files(sherpaAar).builtBy(fetchSherpaOnnx))
     implementation("org.apache.commons:commons-compress:1.27.1")
     constraints {
+        implementation("org.apache.httpcomponents.client5:httpclient5:5.6.6") {
+            because("GHSA-hjcp-jmpx-g3qm and patched HttpCore 5.4.4 for the SDK")
+        }
         implementation("org.apache.commons:commons-lang3:3.18.0") {
             because("CVE-2025-48924 in the version pulled by Commons Compress")
         }
