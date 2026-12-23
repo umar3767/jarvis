@@ -1,8 +1,8 @@
 # JARVIS — состояние разработки
 
-## 07A FINAL QUALITY AUDIT — запланирован
+## 07A FINAL QUALITY AUDIT — исправления опубликованы, приёмка не завершена
 
-После 07 PERFORMANCE, перед 08 RELEASE. База `3dadffa` (код `4781461`); известные дефекты ручной проверки сборки 06, критерии, тесты и бюджет: [JARVIS_FINAL_AUDIT.md](JARVIS_FINAL_AUDIT.md). Аудит ещё не выполнен. Физическая приёмка открыта. Итоговая таблица должна быть создана исполнителем в `JARVIS_FINAL_AUDIT_RESULTS.md`. После аудита остаётся только 08 RELEASE.
+[Единая таблица проверок и четыре APK](JARVIS_FINAL_AUDIT_RESULTS.md). Код `5667810`, [CI 51261877252](https://github.com/umar3767/jarvis/actions/runs/51261877252) успешен. Остаются распознавание короткого «Стоп» и приёмка на устройствах. Этап 08 RELEASE не начат.
 
 ## 07 PERFORMANCE — Full и Lite
 
