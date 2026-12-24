@@ -30,7 +30,7 @@ object ModelDownloader {
 
     /** Deletes everything in [dir] except [keep] (sample audio, unused model variants). */
     internal fun prune(dir: File, keep: Set<String>) =
-        dir.walkBottomUp().filter { it != dir && it.name !in keep }.forEach { it.delete() }
+        dir.walkBottomUp().filter { it != dir && it.name !in keep && it.name != "jarvis_keywords.txt" }.forEach { it.delete() }
 
     /** The ~100 MB Kokoro voice. */
     fun downloadKokoro(context: Context, progress: (Int) -> Unit) =
@@ -48,6 +48,48 @@ object ModelDownloader {
         download(context, "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${RussianVoice.TTS}.tar.bz2",
             File(context.filesDir, "piper-ru"), progress, "c86d0803737de13d441923ff3b3f309482fab8d7af3ec85949942809eb9a3660")
 
+    // SHA-256 over sorted relative paths and binary file digests from the pinned upstream archives.
+    // Called only on a model worker, under the same lock as installation.
+    internal fun valid(dir: File): Boolean {
+        val expected = when (dir.name) {
+            "asr-ru" -> "b9df033c69dc87b4a7a432647d434db2578bc0739b8d46e4df7e0de6a34b710b"
+            "piper-ru" -> "a67a94a5cef07dc1501568b622a543dd8102be8fa7b7e30507cba406cc25e3dd"
+            "kws" -> "6221f532aec1df7d506fb835ae3732723ffc11eac48e4cf01d948b4b7d738d49"
+            "asr" -> "2f2a0798d11df34be6b15d51d74041b486c95745a1871bde9ace691cee447137"
+            "kokoro" -> "38ff0ad338fc89d6c6635c9eb905fb31ec47ad5d8df57feee1a5a70aff0a55e0"
+            else -> return false
+        }
+        val names = when (dir.name) {
+            "kws" -> WakeModel.KEEP_FILES
+            "asr" -> SpeechModel.KEEP_FILES
+            "asr-ru" -> RussianVoice.speechFiles
+            else -> {
+                val weights = if (dir.name == "piper-ru") listOf("ru_RU-dmitri-medium.onnx")
+                    else listOf("model.int8.onnx", "voices.bin")
+                weights + "tokens.txt" + File(dir, "espeak-ng-data").walkTopDown()
+                    .filter { it.isFile }.map { it.relativeTo(dir).invariantSeparatorsPath }.take(1024)
+            }
+        }
+        return try {
+            val total = MessageDigest.getInstance("SHA-256")
+            val part = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(65536)
+            for (name in names.sorted()) {
+                total.update(name.toByteArray())
+                File(dir, name).inputStream().use { input ->
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        part.update(buffer, 0, count)
+                    }
+                }
+                total.update(part.digest())
+            }
+            total.digest().joinToString("") { "%02x".format(it) } == expected
+        } catch (_: IOException) { false }
+    }
+
+    private val downloads = Any()
     private fun download(
         context: Context,
         url: String,
@@ -55,38 +97,40 @@ object ModelDownloader {
         progress: (Int) -> Unit,
         expected: String,
     ) {
-        val tmp = File(context.cacheDir, target.name + ".download")
-        val digest = MessageDigest.getInstance("SHA-256")
-        try {
-            OkHttpClient.Builder().followSslRedirects(false).build().newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                if (!resp.isSuccessful) throw IOException("Download failed: HTTP ${resp.code}")
-                val body = resp.body ?: throw IOException("Empty download")
-                val total = body.contentLength()
-                body.byteStream().use { input ->
-                    tmp.outputStream().use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        var done = 0L
-                        var last = -1
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            if (done + n > 160L * 1024 * 1024) throw IOException("Model archive too large")
-                            digest.update(buf, 0, n)
-                            out.write(buf, 0, n)
-                            done += n
-                            // The last 10% of the bar covers unpacking.
-                            val pct = if (total > 0) (done * 90 / total).toInt() else 0
-                            if (pct != last) { last = pct; progress(pct) }
+        synchronized(downloads) {
+            val tmp = File(context.cacheDir, target.name + ".download")
+            val digest = MessageDigest.getInstance("SHA-256")
+            try {
+                OkHttpClient.Builder().callTimeout(15, java.util.concurrent.TimeUnit.MINUTES).followSslRedirects(false).build().newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("Download failed: HTTP ${resp.code}")
+                    val body = resp.body ?: throw IOException("Empty download")
+                    val total = body.contentLength()
+                    body.byteStream().use { input ->
+                        tmp.outputStream().use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            var done = 0L
+                            var last = -1
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                if (done + n > 160L * 1024 * 1024) throw IOException("Model archive too large")
+                                digest.update(buf, 0, n)
+                                out.write(buf, 0, n)
+                                done += n
+                                // The last 10% of the bar covers unpacking.
+                                val pct = if (total > 0) (done * 90 / total).toInt() else 0
+                                if (pct != last) { last = pct; progress(pct) }
+                            }
                         }
                     }
                 }
+                if (digest.digest().joinToString("") { "%02x".format(it) } != expected) throw IOException("Invalid model SHA-256")
+                unpack(tmp, target, ::openTarBz2)
+            } finally {
+                tmp.delete()
             }
-            if (digest.digest().joinToString("") { "%02x".format(it) } != expected) throw IOException("Invalid model SHA-256")
-            unpack(tmp, target, ::openTarBz2)
-        } finally {
-            tmp.delete()
+            progress(100)
         }
-        progress(100)
     }
 
     /** A killed process may have moved the working model but not yet installed its replacement. */
@@ -107,10 +151,17 @@ object ModelDownloader {
         val root = staging.canonicalPath + File.separator
         try {
             var extracted = false
+            var remaining = 512L * 1024 * 1024
+            var entries = 0
+            val buffer = ByteArray(32768)
             file.inputStream().use { input ->
                 open(input).use { archive ->
                     while (true) {
                         val entry = archive.nextEntry ?: break
+                        if (++entries > 8192 || entry.size > remaining ||
+                            entry is org.apache.commons.compress.archivers.tar.TarArchiveEntry &&
+                            (entry.isLink || entry.isSymbolicLink || entry.isSparse)) throw IOException("Unsafe archive")
+                        if (entry.name.startsWith('/') || ".." in entry.name.split('/')) throw IOException("Bad archive path")
                         // Strip the archive's top-level folder.
                         val relative = entry.name.substringAfter('/', "")
                         if (relative.isEmpty()) continue
@@ -119,20 +170,31 @@ object ModelDownloader {
                         if (entry.isDirectory) file.mkdirs()
                         else {
                             file.parentFile?.mkdirs()
-                            file.outputStream().use { if (archive.copyTo(it) > 0) extracted = true }
+                            file.outputStream().use { output ->
+                                while (true) {
+                                    val count = archive.read(buffer)
+                                    if (count < 0) break
+                                    if (count == 0 || count > remaining) throw IOException("Invalid model size")
+                                    output.write(buffer, 0, count)
+                                    remaining -= count
+                                    extracted = true
+                                }
+                            }
                         }
                     }
                 }
             }
             if (!extracted) throw IOException("Empty model archive")
-            val previous = File(target.parentFile, target.name + ".previous")
-            if (target.exists() && (!previous.deleteRecursively() || !target.renameTo(previous)))
-                throw IOException("Could not preserve installed model")
-            if (!staging.renameTo(target)) {
-                if (previous.exists() && !previous.renameTo(target)) throw IOException("Model recovery pending")
-                throw IOException("Could not install model")
+            synchronized(this) {
+                val previous = File(target.parentFile, target.name + ".previous")
+                if (target.exists() && (!previous.deleteRecursively() || !target.renameTo(previous)))
+                    throw IOException("Could not preserve installed model")
+                if (!staging.renameTo(target)) {
+                    if (previous.exists() && !previous.renameTo(target)) throw IOException("Model recovery pending")
+                    throw IOException("Could not install model")
+                }
+                previous.deleteRecursively()
             }
-            previous.deleteRecursively()
         } finally {
             staging.deleteRecursively()
         }

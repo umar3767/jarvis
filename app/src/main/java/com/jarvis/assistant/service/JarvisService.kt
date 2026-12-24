@@ -1,5 +1,7 @@
 package com.jarvis.assistant.service
 
+import com.jarvis.assistant.VoiceDiagnostics
+import com.jarvis.assistant.VoiceDiagnostics.Event
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.Notification
@@ -208,6 +210,7 @@ class JarvisService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        VoiceDiagnostics.record(Event.SERVICE)
         settings = Settings(this)
         speaker = Speaker(this)
         voice = voiceInput()
@@ -353,6 +356,7 @@ class JarvisService : Service() {
     }
 
     override fun onDestroy() {
+        VoiceDiagnostics.record(Event.DESTROY)
         destroyed = true
         unregisterReceiver(screenOff)
         privacyPrefs.unregisterOnSharedPreferenceChangeListener(modeChanged)
@@ -380,6 +384,7 @@ class JarvisService : Service() {
         voice.release()
         google.cancel()
         speaker.shutdown()
+        com.jarvis.assistant.voice.AudioOut.release()
         runtime.onStatus = null
         runtime.detach(this)
         history.interruptAll()

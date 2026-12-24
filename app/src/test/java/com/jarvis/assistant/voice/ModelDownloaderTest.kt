@@ -55,6 +55,26 @@ class ModelDownloaderTest {
         assertEquals("original", target.resolve("tokens.txt").readText())
     }
 
+    @Test fun linkAndOversizedTarHeaderCannotReplaceInstalledModel() {
+        val target = tmp.newFolder("installed")
+        target.resolve("keep").writeText("original")
+        for (link in listOf(true, false)) {
+            val archive = tmp.newFile()
+            val entry = if (link) {
+                TarArchiveEntry("top/link", org.apache.commons.compress.archivers.tar.TarConstants.LF_SYMLINK)
+                    .apply { linkName = "../keep" }
+            } else TarArchiveEntry("top/model").apply { size = 600L * 1024 * 1024 }
+            val header = ByteArray(512)
+            entry.writeEntryHeader(header)
+            archive.writeBytes(header)
+            val error = org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+                ModelDownloader.unpack(archive, target) { org.apache.commons.compress.archivers.tar.TarArchiveInputStream(it) }
+            }
+            assertEquals("Unsafe archive", error.message)
+            assertEquals("original", target.resolve("keep").readText())
+        }
+    }
+
     @Test
     fun rejectsPathTraversal() {
         val archive = tarBz2("top/../../evil.txt" to "x")

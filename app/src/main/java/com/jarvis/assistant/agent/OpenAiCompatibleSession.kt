@@ -37,6 +37,17 @@ class OpenAiCompatibleSession(
     // One shared client (connection pool and threads); only the timeouts differ per session.
     private val http = (config.runtimeClient ?: SHARED_CLIENT).newBuilder()
         .followRedirects(false)
+        // OkHttp 4 parses numeric Retry-After as Int for 408/503 and may replay a POST.
+        // Keep retries explicit, only on 429, before any answer or tool output is consumed.
+        .retryOnConnectionFailure(false)
+        .addNetworkInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            if (response.code == 503 || response.code == 408)
+                response.newBuilder().removeHeader("Retry-After").build()
+            else response
+        }
+        .apply { if (config.runtimeClient?.callTimeoutMillis.let { it == null || it == 0 })
+            callTimeout(if (onPhone) 300 else 150, TimeUnit.SECONDS) }
         .connectTimeout(if (onPhone) 3 else 10, TimeUnit.SECONDS)
         .readTimeout(
             when {
@@ -257,7 +268,7 @@ class OpenAiCompatibleSession(
                 if (!limit.perDay && waits == 0 && wait <= MAX_RATE_WAIT_MS) {
                     response.close()
                     status?.invoke("Лимит запросов. Повтор через ${(wait + 999) / 1000} с…")
-                    pause(wait)
+                    pause(minOf(MAX_RATE_WAIT_MS, wait + kotlin.random.Random.nextLong(50, 251)))
                     waits++
                     continue
                 }

@@ -112,15 +112,34 @@ jobs:
             ! grep -q '^application-debuggable' <<< "$info" || exit 1
             id=com.jarvis.assistant
             if [[ "$apk" == *Lite* ]]; then id+=.lite; fi
-            grep -F "package: name='$id' versionCode='2' versionName='0.1.1'" <<< "$info"
+            grep -F "package: name='$id' versionCode='3' versionName='0.1.2'" <<< "$info"
             "$tools/zipalign" -c 4 "$apk"
           done
+          python3 scripts/check-tts-jni.py --dexdump "$tools/dexdump" JARVIS-*.apk
           sha256sum JARVIS-*.apk | tee SHA256SUMS
+
+      - name: Encrypt diagnostic data from a runner build
+        if: inputs.assets == ''
+        env:
+          RECIPIENT: ${{ vars.DIAGNOSTICS_CERT_PEM }}
+        run: |
+          printf '%s\n' "$RECIPIENT" > "$RUNNER_TEMP/recipient.pem"
+          bash scripts/protect-mapping.sh "$RUNNER_TEMP/recipient.pem" app/build/outputs
+
+      - name: Check encrypted archive format
+        run: openssl cms -cmsout -inform DER -in diagnostics.cms -noout
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: encrypted-diagnostics-${{ github.sha }}
+          path: diagnostics.cms
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Create draft for final asset review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$GITHUB_REF_NAME" == master || "$GITHUB_REF_NAME" == v0.1.1 ]]
-          gh release create v0.1.1 --draft --target "$GITHUB_SHA" --title "JARVIS 0.1.1" \
+          [[ "$GITHUB_REF_NAME" == master || "$GITHUB_REF_NAME" == v0.1.2 ]]
+          gh release create v0.1.2 --draft --target "$GITHUB_SHA" --title "JARVIS 0.1.2" \
             --notes "Revision $GITHUB_SHA" JARVIS-*.apk SHA256SUMS

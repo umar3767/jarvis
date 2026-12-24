@@ -1,5 +1,7 @@
 package com.jarvis.assistant.service
 
+import com.jarvis.assistant.VoiceDiagnostics
+import com.jarvis.assistant.VoiceDiagnostics.Event
 import android.content.Context
 import android.media.*
 import android.os.Build
@@ -21,7 +23,7 @@ internal class SpeechAudio(context: Context, handler: Handler, lost: () -> Unit,
         lateinit var token: AudioFocusRequest
         token = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attributes).setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener({ if (it < 0 && focus === token) lost() }, handler).build()
+            .setOnAudioFocusChangeListener({ if (it < 0 && focus === token) { VoiceDiagnostics.record(Event.FOCUS_LOSS); lost() } }, handler).build()
         token
     }
 
@@ -29,6 +31,7 @@ internal class SpeechAudio(context: Context, handler: Handler, lost: () -> Unit,
         if (focus != null) return true
         val token = request()
         if (runCatching { manager?.requestAudioFocus(token) }.getOrNull() != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        VoiceDiagnostics.record(Event.FOCUS_GAIN)
         focus = token
         return true
     }
@@ -39,6 +42,7 @@ internal class SpeechAudio(context: Context, handler: Handler, lost: () -> Unit,
 
     fun release() {
         val token = focus ?: return
+        VoiceDiagnostics.record(Event.FOCUS_RELEASE)
         focus = null
         runCatching { manager?.abandonAudioFocusRequest(token) }
     }

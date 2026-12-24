@@ -39,7 +39,7 @@ import org.junit.Assert.assertTrue
  * Skipped unless test-native/ is set up (see test-native/README.md).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [com.jarvis.assistant.voice.PcmTrackShadow::class])
 class RealEngineTest {
     private val ctx: Context = ApplicationProvider.getApplicationContext()
     private val native = File(System.getProperty("jarvis.nativeDir") ?: "test-native")
@@ -71,23 +71,40 @@ class RealEngineTest {
         return false
     }
 
+    // Unpack each real archive once per test worker, then give each scenario an isolated copy.
+    // Repeated bzip2 expansion can otherwise take longer than the voice tests themselves.
+    companion object {
+        private val fixture by lazy { java.nio.file.Files.createTempDirectory("jarvis-real-models").toFile() }
+        @JvmStatic @org.junit.AfterClass fun cleanup() { fixture.deleteRecursively() }
+    }
+
     private fun installAll() {
-        ModelDownloader.unpack(File(models, "kokoro.tar.bz2"), Kokoro.modelDir(ctx), ModelDownloader::openTarBz2)
-        ModelDownloader.unpack(File(models, "kws.tar.bz2"), WakeModel.dir(ctx), ModelDownloader::openTarBz2)
+        fun install(name: String, target: File) {
+            val source = File(fixture, name)
+            if (!source.isDirectory) ModelDownloader.unpack(File(models, "$name.tar.bz2"), source, ModelDownloader::openTarBz2)
+            check(source.copyRecursively(target, overwrite = true))
+        }
+        install("kokoro", Kokoro.modelDir(ctx))
+        install("kws", WakeModel.dir(ctx))
         ModelDownloader.prune(WakeModel.dir(ctx), WakeModel.KEEP_FILES)
-        ModelDownloader.unpack(File(models, "asr.tar.bz2"), SpeechModel.dir(ctx), ModelDownloader::openTarBz2)
+        install("asr", SpeechModel.dir(ctx))
         ModelDownloader.prune(SpeechModel.dir(ctx), SpeechModel.KEEP_FILES)
         assertTrue(Kokoro.isInstalled(ctx) && WakeModel.isInstalled(ctx) && SpeechModel.isInstalled(ctx))
     }
 
     /** Kokoro speech resampled to the microphone's 16 kHz, for feeding the simulated mic. */
-    private val tts by lazy {
+    private val engine = lazy {
         val dir = Kokoro.modelDir(ctx)
         OfflineTts(config = OfflineTtsConfig(model = OfflineTtsModelConfig(
             kokoro = OfflineTtsKokoroModelConfig(
                 model = File(dir, "model.int8.onnx").path, voices = File(dir, "voices.bin").path,
                 tokens = File(dir, "tokens.txt").path, dataDir = File(dir, "espeak-ng-data").path,
             ), numThreads = 4)))
+    }
+
+    private val tts get() = engine.value
+    @org.junit.After fun releaseSynthesizer() {
+        if (engine.isInitialized()) tts.release()
     }
 
     private fun say(text: String, voice: Int = 5): FloatArray {
@@ -102,8 +119,9 @@ class RealEngineTest {
     private fun silence(seconds: Double) = FloatArray((seconds * 16000).toInt())
 
     /** A simulated microphone that plays [script] in real time, then silence. */
-    private fun playIntoMic(vararg parts: FloatArray) {
+    private fun playIntoMic(vararg parts: FloatArray): () -> Boolean {
         val script = parts.reduce { a, b -> a + b }
+        val delivered = java.util.concurrent.atomic.AtomicBoolean()
         var pos = 0
         ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
             override fun readInShortArray(audioData: ShortArray, offsetInShorts: Int, sizeInShorts: Int, isBlocking: Boolean): Int {
@@ -113,25 +131,46 @@ class RealEngineTest {
                     audioData[offsetInShorts + i] = (v.coerceIn(-1f, 1f) * 32767).toInt().toShort()
                     pos++
                 }
+                if (pos >= script.size) delivered.set(true)
                 return sizeInShorts
             }
         })
+        return delivered::get
     }
 
     /** Status at the moment the scenario ended (before the service is shut down). */
     private var finalStatus = ""
+    private var accepted: String? = null
+    private var missed = false
 
-    private fun runService(timeoutMs: Long, until: () -> Boolean): Boolean {
+    private fun runService(timeoutMs: Long, waitForWakeModel: Boolean = false, until: () -> Boolean): Boolean {
         shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         // Jarvis only listens when the user has switched it on; the preferences are cleared before every test.
         Settings(ctx).switchedOn = true
         val controller = Robolectric.buildService(JarvisService::class.java).create().startCommand(0, 1)
         try {
-            return waitFor(timeoutMs, until)
+            // Public lastTask is redacted on lock and cleared on destruction. Check what the
+            // actual task board accepted before teardown without exposing transcripts in logs.
+            val field = JarvisService::class.java.getDeclaredField("board").apply { isAccessible = true }
+            val board = field.get(controller.get()) as com.jarvis.assistant.tasks.TaskBoard
+            JarvisService.statusListener = {
+                if (it == "Не расслышал") missed = true
+                if (JarvisService.phase == JarvisService.Companion.Phase.LISTENING) seenListening = true
+            }
+            if (waitForWakeModel) {
+                val start = System.nanoTime()
+                assertTrue("wake model loaded", waitFor(30_000) { JarvisService.status.startsWith("Say") })
+                println("Wake model ready after ${(System.nanoTime() - start) / 1_000_000} ms")
+            }
+            return waitFor(timeoutMs) {
+                accepted = board.recent(1).singleOrNull()?.text
+                until()
+            }
         } finally {
             finalStatus = JarvisService.status
-            println("STATUS: $finalStatus | task=${JarvisService.lastTask}")
+            JarvisService.statusListener = null
             controller.destroy()
+            assertTrue("task cleared after shutdown", JarvisService.lastTask == null)
         }
     }
 
@@ -161,8 +200,8 @@ class RealEngineTest {
         installAll()
         Settings(ctx).apply { customWakePhrase = "Hello World"; switchedOn = true }
         playIntoMic(silence(1.5), say("Hello world, turn on the flashlight."), silence(6.0))
-        assertTrue(runService(25_000) { JarvisService.lastTask != null })
-        val task = JarvisService.lastTask!!.lowercase()
+        assertTrue(runService(25_000) { accepted != null })
+        val task = accepted!!.lowercase()
         assertTrue(task, "flashlight" in task || "flash light" in task)
         assertFalse(task, "world" in task || "hello" in task)
     }
@@ -171,9 +210,9 @@ class RealEngineTest {
     fun oneBreathCommandIsHeardAndStarted() {
         installAll()
         playIntoMic(silence(1.5), say("Hey Jarvis, send my wife a message on WhatsApp and tell her I love her."), silence(6.0))
-        val started = runService(40_000) { JarvisService.lastTask != null }
-        assertTrue("command reached the agent: ${JarvisService.lastTask}", started)
-        val task = JarvisService.lastTask!!.lowercase()
+        val started = runService(40_000) { accepted != null }
+        assertTrue("command reached the agent: ${accepted}", started)
+        val task = accepted!!.lowercase()
         assertTrue(task, "send my wife" in task && "app" in task && "love her" in task)
         assertFalse("wake word stripped: $task", task.startsWith("hey"))
     }
@@ -182,8 +221,8 @@ class RealEngineTest {
     fun pauseAfterWakeWordStillGetsTheCommand() {
         installAll()
         playIntoMic(silence(1.0), say("Hey Jarvis."), silence(2.5), say("Turn on the flashlight."), silence(6.0))
-        assertTrue(runService(40_000) { JarvisService.lastTask != null })
-        assertTrue(JarvisService.lastTask!!, "turn on the flashlight" in JarvisService.lastTask!!.lowercase())
+        assertTrue(runService(40_000) { accepted != null })
+        assertTrue(accepted!!, "turn on the flashlight" in accepted!!.lowercase())
     }
 
     @Test
@@ -192,8 +231,8 @@ class RealEngineTest {
         // Before: "open YouTube" was acted on 0.8 s into the first pause and the rest became a new task.
         playIntoMic(silence(1.0), say("Hey Jarvis, open YouTube."), silence(1.3), say("Search for a CCNA one course,"),
             silence(1.0), say("and open the first video."), silence(8.0))
-        assertTrue(runService(60_000) { JarvisService.lastTask != null })
-        val task = JarvisService.lastTask!!.lowercase()
+        assertTrue(runService(60_000) { accepted != null })
+        val task = accepted!!.lowercase()
         assertTrue(task, "youtube" in task && "course" in task && "first video" in task)
     }
 
@@ -201,8 +240,8 @@ class RealEngineTest {
     fun aSentenceStoppingOnAndWaitsForTheRest() {
         installAll()
         playIntoMic(silence(1.0), say("Hey Jarvis, turn on the flashlight and"), silence(2.6), say("set a timer for five minutes."), silence(8.0))
-        assertTrue(runService(60_000) { JarvisService.lastTask != null })
-        val task = JarvisService.lastTask!!.lowercase()
+        assertTrue(runService(60_000) { accepted != null })
+        val task = accepted!!.lowercase()
         assertTrue(task, "flash" in task && "timer" in task)
     }
 
@@ -220,9 +259,9 @@ class RealEngineTest {
                 val now = Kokoro.lastSamplesPlayed
                 if (now < prev) fresh = true
                 prev = now
-                JarvisService.lastTask != null && fresh && now > Kokoro.SAMPLE_RATE / 2
+                assertTrue("locked transcript is private", JarvisService.lastTask == null)
+                accepted?.contains("time", true) == true && fresh && now > Kokoro.SAMPLE_RATE / 2
             }
-            println("LOCKED task=${JarvisService.lastTask} samples=${Kokoro.lastSamplesPlayed}")
             assertTrue("the answer was spoken while locked", spoke)
         } finally {
             shadowOf(ctx.getSystemService(android.app.KeyguardManager::class.java)).setKeyguardLocked(false)
@@ -233,8 +272,8 @@ class RealEngineTest {
     fun saysSorryWhenNothingFollowsTheWakeWord() {
         installAll()
         playIntoMic(silence(1.0), say("Hey Jarvis."), silence(14.0))
-        assertTrue(runService(40_000) { JarvisService.status == "Didn't catch that" })
-        assertTrue("no task started", JarvisService.lastTask == null)
+        assertTrue(runService(40_000) { missed && JarvisService.phase == JarvisService.Companion.Phase.SPEAKING })
+        assertTrue("no task started", accepted == null)
     }
 
     private var seenListening = false
@@ -242,9 +281,11 @@ class RealEngineTest {
     @Test
     fun soundAlikesDoNotWakeJarvis() {
         installAll()
-        playIntoMic(silence(1.0), say("Hey Travis, how are you?"), silence(1.0), say("The harvest is almost ready."),
+        val delivered = playIntoMic(silence(1.0), say("Hey Travis, how are you?"), silence(1.0), say("The harvest is almost ready."),
             silence(1.0), say("Have you seen my car keys?"), silence(2.0))
-        runService(16_000) { JarvisService.status == "Listening…" }
+        // A short negative run during model loading would not exercise the keyword detector.
+        assertFalse(runService(16_000, waitForWakeModel = true) { JarvisService.status == "Listening…" })
+        assertTrue("all three sound-alikes reached AudioRecord", delivered())
         assertTrue("never woke: $finalStatus", finalStatus.startsWith("Say") && !seenListening)
     }
 
@@ -417,8 +458,8 @@ class RealEngineTest {
         val voice = VoiceInput(ctx) {}
         voice.echoCancellation = false // worst case: the phone has no echo cancellation at all
         var loaded = false
-        voice.load { loaded = true }
-        waitFor(30_000) { loaded }
+        voice.load { error -> check(error == null) { error.orEmpty() }; loaded = true }
+        assertTrue("real voice loaded", waitFor(30_000) { loaded })
         return voice
     }
 
@@ -538,6 +579,8 @@ class RealEngineTest {
     @Test
     fun followUpNeedsNoWakeWord() {
         installAll()
+        val request = say("Hey Jarvis, turn on the flashlight.")
+        val followUp = say("Now turn it off again.")
         liveMic()
         shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         // Jarvis only listens when the user has switched it on; the preferences are cleared before every test.
@@ -545,14 +588,14 @@ class RealEngineTest {
         val controller = Robolectric.buildService(JarvisService::class.java).create().startCommand(0, 1)
         try {
             assertTrue(waitFor(30_000) { JarvisService.status.startsWith("Say") })
-            speakIntoMic(say("Hey Jarvis, turn on the flashlight."))
+            speakIntoMic(silence(1.0), request)
             assertTrue(waitFor(30_000) { JarvisService.lastTask != null })
             // No phone control in tests, so the task ends straight away with a spoken explanation.
             assertTrue(waitFor(60_000) { JarvisService.lastResult != null })
             val first = JarvisService.lastTask
             // Wait until Jarvis has finished replying and is listening for a follow-up.
             assertTrue("listening for a follow-up", waitFor(60_000) { JarvisService.phase == JarvisService.Companion.Phase.LISTENING })
-            speakIntoMic(say("Now turn it off again."))
+            speakIntoMic(followUp)
             assertTrue(waitFor(30_000) { JarvisService.lastTask != first })
             println("FOLLOW-UP task=${JarvisService.lastTask}")
             assertTrue(JarvisService.lastTask!!, "turn it off" in JarvisService.lastTask!!.lowercase())
@@ -564,17 +607,26 @@ class RealEngineTest {
     @Test
     fun talkingOverTheReplyStartsTheNextCommand() {
         installAll()
+        val request = say("Hey Jarvis, turn on the flashlight.")
+        val followUp = say("Never mind, open the camera instead.")
         liveMic()
         shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         // Jarvis only listens when the user has switched it on; the preferences are cleared before every test.
         Settings(ctx).switchedOn = true
+        // Full duplex is intentionally allowed only for a confirmed private audio route.
+        val media = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        val wired = org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder()
+            .setType(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES).build()
+        shadowOf(ctx.getSystemService(android.media.AudioManager::class.java))
+            .setAudioDevicesForAttributes(media, com.google.common.collect.ImmutableList.of(wired))
         val controller = Robolectric.buildService(JarvisService::class.java).create().startCommand(0, 1)
         try {
             assertTrue(waitFor(30_000) { JarvisService.status.startsWith("Say") })
-            speakIntoMic(say("Hey Jarvis, turn on the flashlight."))
+            speakIntoMic(silence(1.0), request)
             assertTrue(waitFor(60_000) { JarvisService.lastResult != null })
             // Jarvis is now saying the result; interrupt it straight away.
-            speakIntoMic(say("Never mind, open the camera instead."))
+            speakIntoMic(followUp)
             assertTrue(waitFor(30_000) { JarvisService.lastTask?.lowercase()?.contains("camera") == true })
             println("BARGE-IN task=${JarvisService.lastTask}")
         } finally {

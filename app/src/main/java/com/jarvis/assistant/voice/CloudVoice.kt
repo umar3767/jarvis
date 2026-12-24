@@ -26,6 +26,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
     private val http = client.newBuilder()
         .followRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
     @Volatile private var call: Call? = null
@@ -51,7 +52,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
                 main.post {
                     if (!AudioOut.isCurrent(ticket)) return@post
                     picked.onSuccess { speak(config.copy(model = it), text, speed, onDone, onFail) }.onFailure {
-                        val error = "${name(config)}: couldn't pick a speech model. ${it.message.orEmpty()}".trim()
+                        val error = "${name(config)}: couldn't pick a speech model."
                         lastError = error
                         onFail(error)
                     }
@@ -64,7 +65,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
         } catch (e: Exception) {
             main.post {
                 if (AudioOut.isCurrent(ticket)) {
-                    val error = "Couldn't request speech from ${name(config)}: ${e.message}"
+                    val error = "Couldn't request speech from ${name(config)}: ${e.javaClass.simpleName}"
                     lastError = error
                     onFail(error)
                 }
@@ -91,7 +92,10 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
                         problem(config, response.code)
                     } else if (config.id == "gemini") {
                         // Gemini sends the whole clip at once, as base64 inside JSON.
-                        val (pcm, clipRate) = geminiAudio(response.body?.string().orEmpty())
+                        val (pcm, clipRate) = geminiAudio(response.peekBody(8_388_609).use {
+                            require(it.contentLength() <= 8_388_608)
+                            it.string()
+                        })
                         if (pcm.isEmpty()) "${name(config)} returned no audio."
                         else {
                             if (!waitingForAudio.compareAndSet(true, false) || !AudioOut.isCurrent(ticket)) return@execute
@@ -109,8 +113,8 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
                 }
             } catch (e: Exception) {
                 if (!AudioOut.isCurrent(ticket) || c.isCanceled()) return@execute
-                Log.w(TAG, "cloud voice failed", e)
-                "Couldn't reach ${name(config)}: ${e.message ?: e.javaClass.simpleName}"
+                Log.w(TAG, "cloud voice failed: ${e.javaClass.simpleName}")
+                "Couldn't reach ${name(config)}: ${e.javaClass.simpleName}"
             } finally {
                 waitingForAudio.set(false)
                 main.removeCallbacks(timeout)
@@ -129,6 +133,11 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
         call?.cancel()
     }
 
+    fun shutdown() {
+        call?.cancel()
+        worker.shutdownNow()
+    }
+
     private fun play(input: java.io.InputStream, rate: Int, ticket: Int, c: Call) {
         val player = AudioOut.Playback(ticket)
         val buf = ByteArray(9600) // 200 ms at 24 kHz
@@ -140,6 +149,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
             if (n % 2 == 1) { carry = buf[n - 1].toInt() and 0xFF; n -= 1 }
             if (n > 0 && !player.writePcm16(buf, n, rate)) { c.cancel(); return }
         }
+        require(carry < 0)
         player.finish()
     }
 

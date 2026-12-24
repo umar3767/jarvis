@@ -1,5 +1,7 @@
 package com.jarvis.assistant.voice
 
+import com.jarvis.assistant.VoiceDiagnostics
+import com.jarvis.assistant.VoiceDiagnostics.Event
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -32,10 +34,11 @@ object AudioOut {
     private val envelopes = CopyOnWriteArrayList<Envelope>()
 
     /** Stops anything playing and returns a ticket for the next utterance. */
-    fun interrupt(): Int {
+    @Synchronized fun interrupt(): Int {
         val gen = generation.incrementAndGet()
+        VoiceDiagnostics.record(Event.STOP, gen)
         envelopes.clear()
-        track?.let { runCatching { it.pause(); it.flush() } } // also interrupts a blocking write
+        track?.let { runCatching { it.pause(); it.flush() } }
         return gen
     }
 
@@ -54,7 +57,8 @@ object AudioOut {
     }
 
     /** Frees the speaker; it's recreated on the next utterance. */
-    fun release() {
+    @Synchronized fun release() {
+        interrupt()
         track?.release()
         track = null
     }
@@ -63,27 +67,44 @@ object AudioOut {
     class Playback(private val ticket: Int) {
         private var endAt = 0L
         private var started = false
-        private val out = audioTrack()
+        init { synchronized(AudioOut) { if (isCurrent(ticket)) lastSamplesPlayed = 0 } }
 
-        init { if (isCurrent(ticket)) lastSamplesPlayed = 0 }
-
-        /** Plays [samples] (24 kHz mono floats). Returns false once this speech has been interrupted. */
         fun write(samples: FloatArray): Boolean {
-            if (!isCurrent(ticket)) return false
-            if (samples.isEmpty()) return true
-            if (!started) { out.play(); started = true }
-            recordEnvelope(maxOf(endAt, SystemClock.elapsedRealtime()), samples)
-            out.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-            lastSamplesPlayed += samples.size
-            // Track the end time on the wall clock rather than the playback head, which is
-            // unreliable across pause/flush and for clips shorter than the start threshold.
-            val now = SystemClock.elapsedRealtime()
-            endAt = maxOf(endAt, now) + samples.size * 1000L / SAMPLE_RATE
+            require(samples.all(Float::isFinite))
+            var offset = 0
+            var progress = System.nanoTime()
+            while (offset < samples.size) {
+                val count = synchronized(AudioOut) {
+                    if (!isCurrent(ticket)) return false
+                    val out = audioTrack()
+                    if (!started) {
+                        out.play()
+                        started = true
+                        VoiceDiagnostics.record(Event.PLAY, ticket, samples.size)
+                    }
+                    val n = out.write(samples, offset, samples.size - offset, AudioTrack.WRITE_NON_BLOCKING)
+                    if (n !in 0..samples.size - offset || n == 0 && System.nanoTime() - progress > 2_000_000_000L) {
+                        track = null
+                        out.release()
+                        error("AudioTrack write failed ($n)")
+                    }
+                    if (n > 0) {
+                        val start = maxOf(endAt, SystemClock.elapsedRealtime())
+                        if (offset == 0) recordEnvelope(start, samples)
+                        lastSamplesPlayed += n
+                        endAt = start + n * 1000L / SAMPLE_RATE
+                    }
+                    n
+                }
+                if (count == 0) Thread.sleep(5) else progress = System.nanoTime()
+                offset += count
+            }
             return isCurrent(ticket)
         }
 
         /** Plays 16-bit little-endian PCM at [rate] Hz, resampled to the speaker's rate. */
         fun writePcm16(bytes: ByteArray, length: Int, rate: Int): Boolean {
+            require(length in 0..bytes.size && length % 2 == 0)
             val n = length / 2
             val samples = FloatArray(n) { i ->
                 ((bytes[2 * i].toInt() and 0xFF) or (bytes[2 * i + 1].toInt() shl 8)).toShort() / 32768f
@@ -95,11 +116,17 @@ object AudioOut {
         fun finish() {
             if (!started) return
             while (isCurrent(ticket) && SystemClock.elapsedRealtime() < endAt + 120) Thread.sleep(20)
-            if (isCurrent(ticket)) out.stop() // also plays out anything still buffered
+            synchronized(AudioOut) {
+                if (isCurrent(ticket)) {
+                    track?.stop()
+                    VoiceDiagnostics.record(Event.END, ticket)
+                }
+            }
         }
     }
 
     internal fun resample(x: FloatArray, from: Int): FloatArray {
+        require(from in 8000..192000)
         val ratio = from.toDouble() / SAMPLE_RATE
         val n = (x.size / ratio).toInt()
         return FloatArray(n) { i ->

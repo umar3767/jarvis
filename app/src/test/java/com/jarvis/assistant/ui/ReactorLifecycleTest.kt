@@ -28,6 +28,7 @@ class ReactorLifecycleTest {
     @Test fun speakingTransitionUpdatesRealComposeView() {
         Settings(ApplicationProvider.getApplicationContext()).apply { onboarded = true; textOnly = true }
         val running = JarvisService::class.java.getDeclaredField("running").apply { isAccessible = true }
+        val random = kotlin.random.Random(901)
         val phase = JarvisService::class.java.getDeclaredField("phase").apply { isAccessible = true }
         try {
             running.setBoolean(null, true)
@@ -35,13 +36,17 @@ class ReactorLifecycleTest {
                 repeat(2) {
                     scenario.onActivity { a ->
                         a.supportFragmentManager.executePendingTransactions()
-                        for (p in listOf(Phase.WORKING, Phase.SPEAKING, Phase.IDLE, Phase.LISTENING, Phase.OFF)) {
+                        for (p in Phase.entries.flatMap { a -> Phase.entries.flatMap { b -> listOf(a, b) } }) {
                             phase.set(null, p)
                             requireNotNull(JarvisService.statusListener).invoke("")
                             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(80))
                             val wave = requireNotNull(reactor(a.window.decorView))
                             assertEquals(p.name, wave.mode.name)
-                            repeat(100) { wave.mode = ArcReactorView.Mode.entries[it % 5] }
+                            repeat(100) {
+                                val next = ArcReactorView.Mode.entries.random(random)
+                                wave.mode = next
+                                assertSame(next, wave.mode)
+                            }
                             wave.mode = ArcReactorView.Mode.entries.single { it.name == p.name }
                         }
                     }

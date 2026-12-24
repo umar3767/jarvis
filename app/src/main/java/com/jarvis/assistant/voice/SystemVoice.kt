@@ -7,18 +7,21 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Android's built-in text-to-speech. Completion callbacks run on the main thread. */
 class SystemVoice(context: Context) : VoiceEngine {
     private val main = Handler(Looper.getMainLooper())
-    private val pending = ConcurrentHashMap<String, () -> Unit>()
+    // Only the main looper owns callbacks. QUEUE_FLUSH replaces every older utterance.
+    private var activeId: String? = null
+    private var completion: (() -> Unit)? = null
+    private var timeout: Runnable? = null
     private var initDone = false
     private var ready = false
-    @Volatile private var generation = 0
+    private val generation = AtomicInteger()
     var playbackFailed = false
         private set
-    private val queued = mutableListOf<Pair<String, () -> Unit>>()
+    private var queued: (() -> Unit)? = null
 
     /** The language to speak in. Left unset, Android uses its default voice, which on a phone set to Hindi is a Hindi voice. */
     @Volatile var locale: Locale? = null
@@ -31,8 +34,9 @@ class SystemVoice(context: Context) : VoiceEngine {
             if (closed) return@post
             initDone = true
             ready = status == TextToSpeech.SUCCESS
-            queued.forEach { (t, cb) -> if (ready) speak(t, cb) else { playbackFailed = true; cb() } }
-            queued.clear()
+            val resume = queued
+            queued = null
+            resume?.invoke()
         }
     }
 
@@ -47,51 +51,90 @@ class SystemVoice(context: Context) : VoiceEngine {
     }
 
     private fun finish(id: String?, failed: Boolean = false) {
-        val cb = id?.let { pending.remove(it) } ?: return
-        val ticket = generation
-        main.post { if (!closed && generation == ticket) { playbackFailed = failed; cb() } }
-    }
-
-    override fun speak(text: String, onDone: () -> Unit) {
-        val ticket = generation
         main.post {
-            if (closed || generation != ticket) return@post
-            playbackFailed = false
-            if (!initDone) { queued += text to onDone; return@post }
-            if (!ready) { playbackFailed = true; onDone(); return@post }
-            val wanted = locale
-            if (wanted?.language == "ru") {
-                val voice = tts.voices.orEmpty().filter {
-                    it.locale.language == "ru" && !it.isNetworkConnectionRequired &&
-                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-                }.maxByOrNull { it.quality }
-                if (voice == null || tts.setVoice(voice) == TextToSpeech.ERROR) {
-                    playbackFailed = true
-                    onDone()
-                    return@post
-                }
-            } else if (wanted != null && tts.isLanguageAvailable(wanted) >= TextToSpeech.LANG_AVAILABLE) {
-                tts.language = wanted
-            }
-            tts.setSpeechRate(speed)
-            tts.setPitch(pitch)
-            val id = UUID.randomUUID().toString()
-            pending[id] = onDone
-            if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) finish(id, failed = true)
+            if (closed || id == null || activeId != id) return@post
+            val callback = completion
+            clear()
+            playbackFailed = failed
+            callback?.invoke()
         }
     }
 
-    /** Stops speaking. Callbacks for the interrupted speech are dropped. */
+    private fun clear() {
+        activeId = null
+        completion = null
+        queued = null
+        timeout?.let { main.removeCallbacks(it) }
+        timeout = null
+    }
+
+    override fun speak(text: String, onDone: () -> Unit) {
+        val ticket = generation.incrementAndGet()
+        main.post {
+            if (closed || generation.get() != ticket) return@post
+            if (activeId != null) runCatching { tts.stop() }
+            clear()
+            playbackFailed = false
+            fun play(rest: String) {
+                if (closed || generation.get() != ticket) return
+                val id = UUID.randomUUID().toString()
+                activeId = id
+                var next = ""
+                completion = {
+                    if (generation.get() == ticket) {
+                        if (playbackFailed || next.isBlank()) onDone() else play(next)
+                    }
+                }
+                timeout = Runnable {
+                    if (id == activeId && generation.get() == ticket) {
+                        finish(id, failed = true)
+                        runCatching { tts.stop() }
+                    }
+                }.also { main.postDelayed(it, if (initDone) 240_000 else 15_000) }
+                if (!initDone) {
+                    queued = { clear(); play(rest) }
+                    return
+                }
+                try {
+                    if (!ready || rest.isBlank() || !configure()) return finish(id, failed = true)
+                    val (piece, after) = SpeechChunks.take(rest, minOf(500, TextToSpeech.getMaxSpeechInputLength()))
+                    next = after
+                    if (tts.speak(piece, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR)
+                        finish(id, failed = true)
+                } catch (_: RuntimeException) {
+                    finish(id, failed = true)
+                }
+            }
+            play(text)
+        }
+    }
+
+    private fun configure(): Boolean {
+        val wanted = locale
+        if (wanted?.language == "ru") {
+            val voice = tts.voices.orEmpty().filter {
+                it.locale.language == "ru" && !it.isNetworkConnectionRequired &&
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+            }.maxByOrNull { it.quality } ?: return false
+            if (tts.setVoice(voice) == TextToSpeech.ERROR) return false
+        } else if (wanted != null && tts.isLanguageAvailable(wanted) >= TextToSpeech.LANG_AVAILABLE) {
+            tts.language = wanted
+        }
+        tts.setSpeechRate(speed)
+        tts.setPitch(pitch)
+        return true
+    }
+
     fun stop() {
-        generation++
-        pending.clear()
-        queued.clear()
-        tts.stop()
+        generation.incrementAndGet()
+        clear()
+        runCatching { tts.stop() }
     }
 
     override fun shutdown() {
+        if (closed) return
         closed = true
         stop()
-        tts.shutdown()
+        runCatching { tts.shutdown() }
     }
 }

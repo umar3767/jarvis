@@ -1,8 +1,6 @@
 package com.jarvis.assistant
 
-import android.app.ActivityManager
 import android.app.Application
-import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.util.AtomicFile
@@ -25,7 +23,16 @@ object CrashReporter {
 
     // Only transitions, never status strings, commands, URLs or provider messages.
     fun record(phase: Phase) {
-        if (phases.last() != phase) phases = phases.takeLast(15) + phase
+        if (phases.last() != phase) {
+            phases = phases.takeLast(15) + phase
+            VoiceDiagnostics.record(when (phase) {
+                Phase.OFF -> VoiceDiagnostics.Event.OFF
+                Phase.IDLE -> VoiceDiagnostics.Event.IDLE
+                Phase.LISTENING -> VoiceDiagnostics.Event.LISTENING
+                Phase.WORKING -> VoiceDiagnostics.Event.WORKING
+                Phase.SPEAKING -> VoiceDiagnostics.Event.SPEAKING
+            })
+        }
     }
 
     private fun safeMessage(t: Throwable) = when (t.message) {
@@ -87,7 +94,12 @@ object CrashReporter {
     }
 
     /** Called from a worker, including the binder query on Android 11+. */
-    fun pending(context: Context): String? {
+    @Synchronized fun pending(context: Context): String? {
+        val system = if (Build.VERSION.SDK_INT >= 30) {
+            VoiceDiagnostics.pending(context, prefs(context).all["seen"] as? Long ?: 0L, header())
+        } else null
+        if (system != null && ("Native crash" in system || " ANR" in system) &&
+            (system.substringBefore(':').toLongOrNull() ?: 0L) > file(context).lastModified()) return system
         for (log in listOf(file(context), archive(context))) {
             if (!log.isFile) continue
             val value = try {
@@ -104,22 +116,11 @@ object CrashReporter {
             } catch (_: IOException) { null } // Try the previous report or Android exit record.
             if (value != null) return value
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        val am = context.getSystemService(ActivityManager::class.java)
-        val exit = runCatching { am.getHistoricalProcessExitReasons(context.packageName, 0, 1).firstOrNull() }.getOrNull() ?: return null
-        val crashed = exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
-            exit.reason == ApplicationExitInfo.REASON_CRASH || exit.reason == ApplicationExitInfo.REASON_ANR
-        if (!crashed || exit.timestamp <= (prefs(context).all["seen"] as? Long ?: 0L)) return null
-        val kind = when (exit.reason) {
-            ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
-            ApplicationExitInfo.REASON_ANR -> "App not responding"
-            else -> "Crash"
-        }
-        // Exit descriptions and system ANR dumps can contain private text.
-        return header() + "$kind at ${fmt(exit.timestamp)}\nStatus: ${exit.status}\n"
+        return system
     }
 
-    fun dismiss(context: Context) {
+    @Synchronized fun dismiss(context: Context) {
+        VoiceDiagnostics.dismiss(context)
         AtomicFile(file(context)).delete()
         archive(context).delete()
         prefs(context).edit().putLong("seen", System.currentTimeMillis()).apply()
@@ -139,6 +140,7 @@ open class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashReporter.install(this)
+        VoiceDiagnostics.install(this)
         com.jarvis.assistant.voice.ModelDownloader.recover(filesDir)
         Settings(this).migrateCredentials()
     }

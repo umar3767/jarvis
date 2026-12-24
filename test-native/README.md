@@ -40,3 +40,18 @@ java -Xms128m -Xmx128m -cp "app/build/tmp/kotlin-classes/fullDebug:$ANDROID_HOME
 ```
 
 Три раунда прогрева, семь раундов по 16 000 вызовов. Показатели относятся к разбору готовых строк на JVM. Для замеров на устройстве используйте метки JarvisLatency, Android Studio Profiler, Frame Timeline и отчёт batterystats при одинаковых условиях экрана, сети и микрофона. Отдельно проверяйте ложные срабатывания, шум, собственное эхо и команды разных людей. В нативной проверке выше счётчик stop hits включает «Отмена». Для оценки именно «Стоп» проверяйте строку отдельной фразы.
+
+### JNI 1.13.8 и длительная проверка
+
+Используйте проверенные модели из предыдущего раздела и его переменные окружения. В отдельном JVM-процессе с Linux JNI и CheckJNI выполните
+
+```bash
+java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$cp" -d "$MODELS/probe.jar" test-native/NativeSoak.kt
+for mode in solo paired; do
+  java -Xcheck:jni -cp "$MODELS/probe.jar:$cp" NativeSoakKt "$MODELS" "$mode" 1800
+done
+```
+
+Первые 170 вызовов включают 50 коротких фраз, 20 длинных и 50 пар отмены и повторного запуска. Далее повторяется короткая фраза. В paired дополнительный поток подаёт цифровую тишину на ASR. Проверяются непустые конечные PCM, результат отмены, освобождение потоков и завершение обоих исполнителей. Это синтез без Android AudioTrack. Тест не проверяет микрофон, динамик и ARM64.
+
+Режим `erased` предназначен только для воспроизведения нарушения JNI-контракта в изолированном процессе разработки. На 1.13.8 ожидается ошибка поиска метода. Для готовых APK отдельно выполните `python3 scripts/check-tts-jni.py --dexdump "$ANDROID_HOME/build-tools/35.0.0/dexdump" JARVIS-*.apk`.

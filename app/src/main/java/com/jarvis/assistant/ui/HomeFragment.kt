@@ -32,6 +32,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.fragment.app.Fragment
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.jarvis.assistant.VoiceDiagnostics
 import com.jarvis.assistant.CrashReporter
 import com.jarvis.assistant.R
 import com.jarvis.assistant.Settings
@@ -137,6 +141,19 @@ class HomeFragment : Fragment() {
                             clipboard != null
                         } catch (_: SecurityException) { false }
                         Toast.makeText(app, if (copied) "Отчёт скопирован" else "Буфер обмена недоступен", Toast.LENGTH_SHORT).show()
+                    }
+                    if (VoiceDiagnostics.hasTrace() && "Trace: protobuf" in report.orEmpty()) {
+                        Entry("Экспортировать нативный отчёт") {
+                            android.app.AlertDialog.Builder(requireContext())
+                                .setMessage("Файл Android может содержать адреса, пути и личные данные. Не публикуйте его. Сохранить копию?")
+                                .setNegativeButton("Отмена", null)
+                                .setPositiveButton("Сохранить") { _, _ ->
+                                    try { exportTrace.launch("jarvis-trace.pb") }
+                                    catch (_: android.content.ActivityNotFoundException) {
+                                        Toast.makeText(app, "Нет приложения для сохранения", Toast.LENGTH_SHORT).show()
+                                    }
+                                }.show()
+                        }
                     }
                     Entry(stringResource(R.string.dismiss)) { dismissReport() }
                 }
@@ -269,7 +286,25 @@ class HomeFragment : Fragment() {
     }
 
     private fun stopTask() { if (JarvisService.running) startJarvis(JarvisService.ACTION_STOP_TASK) }
-    private fun dismissReport() { CrashReporter.dismiss(requireContext()); report = null }
+    private val exportTrace = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val app = context?.applicationContext ?: return@registerForActivityResult
+        if (uri != null) lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    app.contentResolver.openOutputStream(uri, "wt")?.use { VoiceDiagnostics.export(app, it) } != null
+                } catch (_: java.io.IOException) { false } catch (_: RuntimeException) { false }
+            }
+            Toast.makeText(app, if (saved) "Файл сохранён" else "Не удалось сохранить файл", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun dismissReport() {
+        val app = requireContext().applicationContext
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { CrashReporter.dismiss(app) }
+            report = null
+        }
+    }
 
     private fun startJarvis(action: String? = null, task: String? = null): Boolean {
         val started = JarvisService.start(requireContext(), action, task)

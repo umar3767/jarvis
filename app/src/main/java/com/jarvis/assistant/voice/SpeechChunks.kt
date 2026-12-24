@@ -15,15 +15,19 @@ object SpeechChunks {
      * many whole sentences as fit; if not even the first fits, it is cut at a comma or a space.
      */
     fun take(text: String, limit: Int): Pair<String, String> {
+        require(limit > 0)
         val rest = text.trim()
         if (rest.length <= limit) return rest to ""
         var end = 0
-        for (sentence in SENTENCE.findAll(rest)) {
+        for (sentence in SENTENCE.findAll(rest.take(limit + 1))) {
             val stop = sentence.range.first + sentence.value.trimEnd().length
             if (stop > limit) break
             end = stop
         }
         if (end == 0) end = cutPoint(rest, limit)
+        if (rest[end - 1].isHighSurrogate() && rest[end].isLowSurrogate()) {
+            end = if (end == 1) 2 else end - 1
+        }
         return rest.substring(0, end).trim() to rest.substring(end).trim()
     }
 

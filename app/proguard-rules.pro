@@ -13,3 +13,10 @@
 # class reflection. Do not suppress other missing-class diagnostics.
 -dontwarn java.lang.reflect.AnnotatedType
 -dontwarn java.lang.reflect.AnnotatedParameterizedType
+
+# v1.13.8 offline-tts.cc::CallCallback uses GetMethodID with this EXACT
+# descriptor. Keeping Function1.invoke(Object) alone leaves a pending JNI
+# exception. Pin both the implementation and its boxed return through R8.
+-keep class com.jarvis.assistant.voice.Kokoro$ChunkCallback {
+    public java.lang.Integer invoke(float[]);
+}

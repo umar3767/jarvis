@@ -1,5 +1,7 @@
 package com.jarvis.assistant.voice
 
+import com.jarvis.assistant.VoiceDiagnostics
+import com.jarvis.assistant.VoiceDiagnostics.Event
 import android.content.Context
 import com.jarvis.assistant.CLOUD_VOICES
 import com.jarvis.assistant.Settings
@@ -71,6 +73,7 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
         } else if (config != null && Endpoints.secure(config.baseUrl)) {
             usedCloud = true
             measurable = true
+            VoiceDiagnostics.record(Event.CLOUD, size = text.length)
             cloud.speak(config, text, settings.voiceSpeed, onDone) { speakLocally(text, onDone) }
         } else {
             if (config != null) configurationError = "Update the voice server address to use HTTPS."
@@ -110,6 +113,7 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
         system.locale = java.util.Locale.forLanguageTag(if (russian(text)) "ru-RU" else ReplyLanguage.englishTag())
         system.pitch = settings.voicePitch
         system.speed = settings.voiceSpeed
+        VoiceDiagnostics.record(Event.SYSTEM, size = text.length)
         system.speak(text, onDone)
     }
 
@@ -141,5 +145,6 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
     fun shutdown() {
         stop()
         if (usedSystem) system.shutdown()
+        if (usedCloud) cloud.shutdown()
     }
 }

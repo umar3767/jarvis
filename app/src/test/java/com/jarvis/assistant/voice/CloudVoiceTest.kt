@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 
 /** The cloud voices against a fake server: request format per provider, streaming, and errors. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [com.jarvis.assistant.voice.PcmTrackShadow::class])
 class CloudVoiceTest {
     private val ctx: Context = ApplicationProvider.getApplicationContext()
     private val server = MockWebServer()
@@ -152,7 +152,7 @@ class CloudVoiceTest {
         server.enqueue(MockResponse().setBody(pcm()))
         voice.speak(config, "Next.", 1f, { completions++ }) { failures += it }
         waitFor { completions > 0 || failures.size > 1 }
-        assertEquals(1, completions)
+        assertEquals("requests=${server.requestCount} errors=$failures", 1, completions)
         assertEquals(1, failures.size)
         assertNull(voice.lastError)
     }

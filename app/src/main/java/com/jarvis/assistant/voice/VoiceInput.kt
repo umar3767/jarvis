@@ -1,5 +1,7 @@
 package com.jarvis.assistant.voice
 
+import com.jarvis.assistant.VoiceDiagnostics
+import com.jarvis.assistant.VoiceDiagnostics.Event
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -60,6 +62,9 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
     @Volatile private var running = false
     /** Set by [release]; a model load still in progress must not bring the microphone back. */
     @Volatile private var released = false
+    @Volatile private var commandId = 0
+    private var loader: Thread? = null
+    private val recorderLock = Any()
     private var thread: Thread? = null
     @Volatile private var activeRecorder: AudioRecord? = null
 
@@ -170,76 +175,78 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         waiting += ready
         if (waiting.size > 1) return
         val ru = File(context.filesDir, "asr-ru")
-        Thread {
-            val available = russian && RussianVoice.speechReady(context.filesDir)
+        loader = Thread {
             val errors = mutableListOf<String>()
-            if (spotter == null && (if (russian) available else WakeModel.isInstalled(context))) {
-                try {
-                    val dir = if (russian) ru else WakeModel.dir(context)
-                    val keywords = File(dir, "jarvis_keywords.txt")
-                    keywords.writeText(if (russian) RussianVoice.WAKE else WakeModel.KEYWORDS)
-                    spotter = KeywordSpotter(
-                        config = if (russian) RussianVoice.spotter(dir, keywords) else KeywordSpotterConfig(
-                            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                            modelConfig = OnlineModelConfig(
-                                transducer = OnlineTransducerModelConfig(
-                                    encoder = File(dir, WakeModel.ENCODER).absolutePath,
-                                    decoder = File(dir, WakeModel.DECODER).absolutePath,
-                                    joiner = File(dir, WakeModel.JOINER).absolutePath,
+            synchronized(ModelDownloader) {
+                VoiceDiagnostics.record(Event.ASR_LOAD, generation)
+                val available = russian && RussianVoice.speechReady(context.filesDir) && ModelDownloader.valid(ru)
+                if (russian && !available) errors += "Проверьте установку русской модели речи."
+                if (spotter == null && (if (russian) available else WakeModel.isInstalled(context))) {
+                    try {
+                        val dir = if (russian) ru else WakeModel.dir(context)
+                        if (!russian) check(ModelDownloader.valid(dir))
+                        val keywords = File(dir, "jarvis_keywords.txt")
+                        keywords.writeText(if (russian) RussianVoice.WAKE else WakeModel.KEYWORDS)
+                        spotter = KeywordSpotter(
+                            config = if (russian) RussianVoice.spotter(dir, keywords) else KeywordSpotterConfig(
+                                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                                modelConfig = OnlineModelConfig(
+                                    transducer = OnlineTransducerModelConfig(
+                                        encoder = File(dir, WakeModel.ENCODER).absolutePath,
+                                        decoder = File(dir, WakeModel.DECODER).absolutePath,
+                                        joiner = File(dir, WakeModel.JOINER).absolutePath,
+                                    ),
+                                    tokens = File(dir, "tokens.txt").absolutePath,
+                                    numThreads = 1,
                                 ),
-                                tokens = File(dir, "tokens.txt").absolutePath,
-                                numThreads = 1,
+                                keywordsFile = keywords.absolutePath,
+                                keywordsScore = 2.0f,
+                                keywordsThreshold = 0.1f,
                             ),
-                            keywordsFile = keywords.absolutePath,
-                            keywordsScore = 2.0f,
-                            keywordsThreshold = 0.1f,
-                        ),
-                    )
-                } catch (e: Throwable) { // native errors included: report, never crash
-                    Log.e(TAG, "wake word model failed to load", e)
-                    errors += if (russian) "Не удалось запустить русскую активацию." else "The wake word couldn't start. Try downloading it again in Settings."
+                        )
+                    } catch (e: Throwable) { // native errors included: report, never crash
+                        Log.e(TAG, "wake word model failed to load", e)
+                        errors += if (russian) "Не удалось запустить русскую активацию." else "The wake word couldn't start. Try downloading it again in Settings."
+                    }
+                }
+                if (recognizer == null && (if (russian) available else SpeechModel.isInstalled(context))) {
+                    try {
+                        val dir = SpeechModel.dir(context)
+                        if (!russian) check(ModelDownloader.valid(dir))
+                        recognizer = OnlineRecognizer(
+                            config = OnlineRecognizerConfig(
+                                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                                modelConfig = if (russian) RussianVoice.transducer(ru, 2) else OnlineModelConfig(
+                                    transducer = OnlineTransducerModelConfig(
+                                        encoder = File(dir, "encoder.onnx").absolutePath,
+                                        decoder = File(dir, "decoder.onnx").absolutePath,
+                                        joiner = File(dir, "joiner.onnx").absolutePath,
+                                    ),
+                                    tokens = File(dir, "tokens.txt").absolutePath,
+                                    numThreads = 2,
+                                ),
+                                enableEndpoint = true,
+                                endpointConfig = EndpointConfig(
+                                    rule1 = EndpointRule(false, 2.4f, 0f),
+                                    // A pause of under two seconds is part of the sentence ("open YouTube ... and search for").
+                                    rule2 = EndpointRule(true, END_OF_SPEECH_MS / 1000f, 0f),
+                                    rule3 = EndpointRule(false, 0f, MAX_COMMAND_MS / 1000f),
+                                ),
+                            ),
+                        )
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "speech model failed to load", e)
+                        errors += if (russian) "Не удалось запустить русское распознавание." else "Offline speech recognition couldn't start."
+                    }
                 }
             }
-            if (recognizer == null && (if (russian) available else SpeechModel.isInstalled(context))) {
-                try {
-                    val dir = SpeechModel.dir(context)
-                    recognizer = OnlineRecognizer(
-                        config = OnlineRecognizerConfig(
-                            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                            modelConfig = if (russian) RussianVoice.transducer(ru, 2) else OnlineModelConfig(
-                                transducer = OnlineTransducerModelConfig(
-                                    encoder = File(dir, "encoder.onnx").absolutePath,
-                                    decoder = File(dir, "decoder.onnx").absolutePath,
-                                    joiner = File(dir, "joiner.onnx").absolutePath,
-                                ),
-                                tokens = File(dir, "tokens.txt").absolutePath,
-                                numThreads = 2,
-                            ),
-                            enableEndpoint = true,
-                            endpointConfig = EndpointConfig(
-                                rule1 = EndpointRule(false, 2.4f, 0f),
-                                // A pause of under two seconds is part of the sentence ("open YouTube ... and search for").
-                                rule2 = EndpointRule(true, END_OF_SPEECH_MS / 1000f, 0f),
-                                rule3 = EndpointRule(false, 0f, MAX_COMMAND_MS / 1000f),
-                            ),
-                        ),
-                    )
-                } catch (e: Throwable) {
-                    Log.e(TAG, "speech model failed to load", e)
-                    errors += if (russian) "Не удалось запустить русское распознавание." else "Offline speech recognition couldn't start."
-                }
-            }
-            if (released) {
-                // Turned off while loading: free what was just loaded and stay quiet.
-                releaseModels()
-                return@Thread
-            }
+            if (released) return@Thread
             main.post {
                 val callbacks = waiting.toList()
                 waiting.clear()
                 for (callback in callbacks) if (!released) callback(errors.firstOrNull())
             }
-        }.start()
+        }.apply { start() }
     }
 
     /** Opens the microphone and starts listening (for the wake word, and for commands when asked). */
@@ -259,7 +266,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         running = false
         generation++
         // Unblock AudioRecord.read before waiting. A slow driver must not stall the UI.
-        runCatching { activeRecorder?.stop() }
+        synchronized(recorderLock) { runCatching { activeRecorder?.stop() } }
         thread?.let { if (it !== Thread.currentThread()) it.join(150) }
         if (released) {
             speakingWords = null
@@ -269,19 +276,22 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
     }
 
     fun release() {
+        if (released) return
         released = true
         waiting.clear()
         stop()
         val previous = thread
-        val cleanup = {
+        val loading = loader
+        Thread({
+            loading?.join()
+            previous?.join()
             cancelCommand()
             releaseModels()
-        }
-        if (previous?.isAlive == true) Thread({ previous.join(); cleanup() }, "jarvis-mic-close").start()
-        else cleanup()
+        }, "jarvis-mic-close").start()
     }
 
     @Synchronized private fun releaseModels() {
+        VoiceDiagnostics.record(Event.ASR_CLOSE, generation)
         spotter?.release(); spotter = null
         recognizer?.release(); recognizer = null
     }
@@ -292,10 +302,12 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
      */
     fun listenForCommand(silenceTimeoutMs: Long = 7000, onResult: (String?) -> Unit) {
         if (released) { onResult(null); return }
-        val asr = recognizer ?: run { onResult(null); return }
+        if (recognizer == null) { onResult(null); return }
         synchronized(lock) {
             command?.stream?.release()
-            command = CommandSession(asr.createStream(""), silenceTimeoutMs, onResult, echoToStrip, capturedPhrase).apply {
+            commandId++
+            VoiceDiagnostics.record(Event.ASR_START, generation)
+            command = CommandSession(silenceTimeoutMs, onResult, echoToStrip, capturedPhrase).apply {
                 pending.addAll(afterWake) // replay what was said right after the wake word
             }
             afterWake.clear()
@@ -316,10 +328,13 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
     }
 
     fun cancelCommand() {
+        commandId++
+        VoiceDiagnostics.record(Event.ASR_CANCEL, generation)
         synchronized(lock) { command?.stream?.release(); command = null; capturing = false; afterWake.clear(); echoToStrip = null; capturedPhrase = "" }
     }
 
-    private class CommandSession(val stream: OnlineStream, val silenceTimeoutMs: Long, val onResult: (String?) -> Unit, val echo: Set<String>?, val wakePhrase: String) {
+    private class CommandSession(val silenceTimeoutMs: Long, val onResult: (String?) -> Unit, val echo: Set<String>?, val wakePhrase: String) {
+        var stream: OnlineStream? = null
         val pending = ArrayList<FloatArray>()
         @Volatile var text = ""
         var transcript: String? = null
@@ -365,7 +380,7 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
             val exit = runMic(gen, detectSilence = blocked <= MAX_BLOCKED_RESTARTS)
             if (!alive(gen)) return
             when (exit) {
-                MicExit.NO_PERMISSION -> { running = false; main.post { if (!released) onMicProblem?.invoke("permission", 0) }; return }
+                MicExit.NO_PERMISSION -> { running = false; main.post { if (!released && gen == generation) onMicProblem?.invoke("permission", 0) }; return }
                 MicExit.STOPPED -> return
                 MicExit.RESTART -> Unit // switching microphone mode on purpose: reopen at once, not a failure
                 MicExit.FAILED, MicExit.BLOCKED -> {
@@ -414,7 +429,8 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
             if (record.state != AudioRecord.STATE_INITIALIZED) return MicExit.FAILED
             if (!alive(gen)) return MicExit.STOPPED
             record.startRecording()
-            activeRecorder = record
+            synchronized(recorderLock) { activeRecorder = record }
+            VoiceDiagnostics.record(Event.RECORD_START, gen)
             val pcm = ShortArray(SAMPLE_RATE / 10) // 100 ms
             var errorReads = 0
             var zeroReads = 0
@@ -427,7 +443,11 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
                     Thread.sleep(20)
                     continue
                 }
-                if (n == 0) { Thread.sleep(10); continue }
+                if (n == 0) {
+                    if (++errorReads >= MAX_READ_ERRORS) return MicExit.FAILED
+                    Thread.sleep(10)
+                    continue
+                }
                 errorReads = 0
                 reads++
                 if (reads % 10 == 0 && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
@@ -520,11 +540,15 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         } catch (e: Throwable) {
             if (!alive(gen)) return MicExit.STOPPED
             Log.e(TAG, "microphone loop failed", e)
-            val session = synchronized(lock) { command.also { command = null } }
-            session?.let { s -> main.post { if (alive(gen)) s.onResult(null) } }
+            val (session, id) = synchronized(lock) {
+                command.also { command = null } to commandId
+            }
+            session?.stream?.release()
+            session?.let { s -> main.post { if (alive(gen) && id == commandId) s.onResult(null) } }
             return MicExit.FAILED
         } finally {
-            if (activeRecorder === record) activeRecorder = null
+            synchronized(recorderLock) { if (activeRecorder === record) activeRecorder = null }
+            VoiceDiagnostics.record(Event.RECORD_END, gen)
             runCatching { record?.stop() }
             record?.release()
             echoCanceller?.release()
@@ -623,10 +647,11 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
     private fun feedCommand(session: CommandSession, samples: FloatArray): Unit = synchronized(lock) {
         if (command !== session) return
         val asr = recognizer ?: return
-        session.stream.acceptWaveform(samples, SAMPLE_RATE)
-        while (asr.isReady(session.stream)) asr.decode(session.stream)
+        val stream = session.stream ?: asr.createStream("").also { session.stream = it }
+        stream.acceptWaveform(samples, SAMPLE_RATE)
+        while (asr.isReady(stream)) asr.decode(stream)
         session.samples += samples.size
-        val raw = asr.getResult(session.stream).text
+        val raw = asr.getResult(stream).text
         if (raw != session.transcript) {
             session.transcript = raw
             val heard = stripEcho(raw, session.echo)
@@ -646,16 +671,19 @@ class VoiceInput(private val context: Context, val russian: Boolean = false, pri
         val done = when {
             text.isEmpty() -> ms(session.samples) >= session.silenceTimeoutMs        // nobody spoke
             ms(session.samples) >= MAX_COMMAND_MS -> true
-            !continuing && asr.isEndpoint(session.stream) -> true                    // model heard the end
+            !continuing && asr.isEndpoint(stream) -> true                    // model heard the end
             session.stop && quietFor >= 500L -> true
             quietFor >= (if (continuing) CONTINUATION_MS else END_OF_SPEECH_MS) -> true                                // words stopped changing
             else -> false
         }
         if (!done) return
         command = null
-        session.stream.release()
+        stream.release()
         val result = text.ifEmpty { null }
-        main.post { if (!released) session.onResult(result) }
+        val gen = generation
+        val id = commandId
+        VoiceDiagnostics.record(Event.ASR_END, gen)
+        main.post { if (alive(gen) && commandId == id) session.onResult(result) }
         Unit
     }
 

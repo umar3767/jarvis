@@ -110,7 +110,7 @@ object GeminiModels {
     private fun limitKey(config: ProviderConfig, model: String) = "${config.apiKey.hashCode()}|${model.removePrefix("models/")}"
 
     fun markLimited(config: ProviderConfig, model: String, forMs: Long) {
-        limited[limitKey(config, model)] = SystemClock.elapsedRealtime() + forMs
+        limited[limitKey(config, model)] = SystemClock.elapsedRealtime() + forMs.coerceIn(0L, 86_400_000L)
     }
 
     fun isLimited(config: ProviderConfig, model: String): Boolean =

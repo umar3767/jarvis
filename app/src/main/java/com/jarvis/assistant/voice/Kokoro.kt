@@ -1,5 +1,7 @@
 package com.jarvis.assistant.voice
 
+import com.jarvis.assistant.VoiceDiagnostics
+import com.jarvis.assistant.VoiceDiagnostics.Event
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -94,10 +96,11 @@ object Kokoro {
         lastError = null
         val queuedAt = SystemClock.elapsedRealtime()
         val ticket = AudioOut.interrupt()
+        VoiceDiagnostics.record(if (speaker == RussianVoice.SPEAKER) Event.PIPER else Event.KOKORO, ticket, text.length)
         val key = key(text, speaker, speed)
         var wasPrepared = true
         val speech = synchronized(prepared) {
-            val ready = prepared.remove(key)?.takeIf { !it.cancelled }
+            val ready = prepared.remove(key)?.takeIf { !it.cancelled }?.apply { claimed = true }
             // Anything else made ahead was for a reply that is no longer being spoken.
             prepared.values.forEach { it.cancelled = true }
             prepared.clear()
@@ -114,16 +117,19 @@ object Kokoro {
                         if (!AudioOut.isCurrent(ticket)) break
                         continue
                     }
+                    VoiceDiagnostics.record(Event.DEQUEUE, ticket, chunk.size)
                     if (chunk === END) {
                         out.finish()
                         break
                     }
-                    if (firstAudioAt == 0L) firstAudioAt = SystemClock.elapsedRealtime()
                     if (!out.write(chunk)) break
+                    if (firstAudioAt == 0L) firstAudioAt = SystemClock.elapsedRealtime()
                 }
             } catch (e: Throwable) {
-                Log.e(TAG, "playback failed", e)
-                lastError = "Speaking failed: $e"
+                speech.cancelled = true
+                VoiceDiagnostics.record(Event.ERROR, ticket)
+                Log.e(TAG, "playback failed")
+                if (AudioOut.isCurrent(ticket)) lastError = "Ошибка воспроизведения"
             }
             if (!AudioOut.isCurrent(ticket)) speech.cancelled = true // stop making what nobody will hear
             Log.i(TAG, "timing firstAudio=${if (firstAudioAt == 0L) -1 else firstAudioAt - queuedAt}ms " +
@@ -166,8 +172,25 @@ object Kokoro {
     }
 
     /** One utterance: the voice thread adds audio as it is made, the player thread takes it. [END] marks the end. */
-    private class Speech(val pacer: SpeechPacer) {
-        val audio = LinkedBlockingQueue<FloatArray>()
+    private class Speech(val pacer: SpeechPacer, @Volatile var claimed: Boolean) {
+        val audio = LinkedBlockingQueue<FloatArray>(8)
+        fun enqueue(samples: FloatArray): Boolean {
+            val start = System.nanoTime()
+            while (!cancelled) {
+                if (audio.offer(samples, 50, TimeUnit.MILLISECONDS)) {
+                    VoiceDiagnostics.record(Event.ENQUEUE, size = samples.size)
+                    return true
+                }
+                // Do not pin the engine if a prepared sentence is never requested.
+                if (!claimed && System.nanoTime() - start > 5_000_000_000L) synchronized(prepared) {
+                    if (!claimed) {
+                        cancelled = true
+                        prepared.values.remove(this)
+                    }
+                }
+            }
+            return false
+        }
         @Volatile var cancelled = false
     }
 
@@ -186,26 +209,28 @@ object Kokoro {
             else -> SpeechPacer(this.speed, if (!playing && this.speed.realTimeFactor in 0.01f..0.7f) FIRST_PIECE_AHEAD else FIRST_PIECE, maxPiece(app))
         }
         if (playing) pacer.startPlaying()
-        val speech = Speech(pacer)
+        val speech = Speech(pacer, playing)
         worker.execute {
             try {
                 if (speech.cancelled) return@execute
                 val cached = cacheFile(app, text, speaker, speed).takeIf { it.exists() }?.let { readPcm(it) }
                 if (cached != null) {
-                    speech.audio += cached
+                    speech.enqueue(cached)
                 } else {
                     val dmitri = speaker == RussianVoice.SPEAKER
                     val engine = engine(app, dmitri) ?: throw IllegalStateException("Voice unavailable")
                     val pitch = if (dmitri) com.jarvis.assistant.Settings(app).voicePitch else 1f
                     val heard = if (stock) ArrayList<FloatArray>() else null
                     val t0 = SystemClock.elapsedRealtime()
-                    makePaced(text, pacer, SAMPLE_RATE, out = { speech.audio += it; !speech.cancelled }) { piece, emit ->
-                        engine.generateWithCallback(piece, if (dmitri) 0 else speaker, speed / pitch, ChunkCallback { pcm ->
+                    makePaced(text, pacer, SAMPLE_RATE, out = { speech.enqueue(it) }) { piece, emit ->
+                        val callback = ChunkCallback { pcm ->
                             // Piper produces 22.05 kHz. Compensate the playback pitch change in synthesis speed.
                             val samples = if (dmitri) AudioOut.resample(pcm, (22050 * pitch).toInt()) else pcm
                             heard?.add(samples)
                             emit(samples)
-                        })
+                        }
+                        engine.generateWithCallback(piece, if (dmitri) 0 else speaker, speed / pitch, callback)
+                        callback.failure?.let { throw it }
                     }
                     if (heard != null && !speech.cancelled) {
                         writePcm(cacheFile(app, text, speaker, speed), heard.fold(FloatArray(0)) { a, b -> a + b })
@@ -214,10 +239,11 @@ object Kokoro {
                         "${this.speed.realTimeFactor}x its length, ${this.speed.msPerChar}ms per char, $VOICE_THREADS threads")
                 }
             } catch (e: Throwable) {
-                Log.e(TAG, "speak failed", e)
-                lastError = "Speaking failed: $e"
+                VoiceDiagnostics.record(Event.ERROR)
+                Log.e(TAG, "speak failed")
+                if (!speech.cancelled) lastError = "Ошибка синтеза речи"
             } finally {
-                speech.audio += END
+                speech.enqueue(END)
                 scheduleUnload()
             }
         }
@@ -256,42 +282,56 @@ object Kokoro {
      * (calling it then fails with NoSuchMethodError and no audio plays).
      */
     private class ChunkCallback(private val onChunk: (FloatArray) -> Boolean) : (FloatArray) -> Int {
-        override fun invoke(samples: FloatArray): Int = if (onChunk(samples)) 1 else 0 // 0 = stop generating
+        var failure: Throwable? = null
+            private set
+        override fun invoke(samples: FloatArray): Int = try {
+            if (failure == null && onChunk(samples)) 1 else 0
+        } catch (error: Throwable) {
+            // Never return into C++ with a pending Java exception. Rethrow on the owner above.
+            failure = error
+            0
+        }
     }
 
     private var dmitriLoaded = false
     private fun engine(context: Context, dmitri: Boolean = false): OfflineTts? {
         tts?.let {
             if (dmitri == dmitriLoaded) return it
+            VoiceDiagnostics.record(Event.TTS_CLOSE)
             it.release()
             tts = null
         }
         dmitriLoaded = dmitri
         if (failed) return null
         return try {
-            val dir = modelDir(context)
-            val t0 = SystemClock.elapsedRealtime()
-            OfflineTts(
-                config = OfflineTtsConfig(
-                    model = if (dmitri) RussianVoice.piper(File(context.filesDir, "piper-ru"), VOICE_THREADS)
-                    else OfflineTtsModelConfig(
-                        kokoro = OfflineTtsKokoroModelConfig(
-                            model = File(dir, "model.int8.onnx").absolutePath,
-                            voices = File(dir, "voices.bin").absolutePath,
-                            tokens = File(dir, "tokens.txt").absolutePath,
-                            dataDir = File(dir, "espeak-ng-data").absolutePath,
+            synchronized(ModelDownloader) {
+                val dir = modelDir(context)
+                check(ModelDownloader.valid(if (dmitri) File(context.filesDir, "piper-ru") else dir))
+                val t0 = SystemClock.elapsedRealtime()
+                VoiceDiagnostics.record(Event.TTS_LOAD)
+                OfflineTts(
+                    config = OfflineTtsConfig(
+                        model = if (dmitri) RussianVoice.piper(File(context.filesDir, "piper-ru"), VOICE_THREADS)
+                        else OfflineTtsModelConfig(
+                            kokoro = OfflineTtsKokoroModelConfig(
+                                model = File(dir, "model.int8.onnx").absolutePath,
+                                voices = File(dir, "voices.bin").absolutePath,
+                                tokens = File(dir, "tokens.txt").absolutePath,
+                                dataDir = File(dir, "espeak-ng-data").absolutePath,
+                            ),
+                            numThreads = VOICE_THREADS, // the phone's fast cores
                         ),
-                        numThreads = VOICE_THREADS, // the phone's fast cores
+                        maxNumSentences = 1, // stream one sentence at a time
                     ),
-                    maxNumSentences = 1, // stream one sentence at a time
-                ),
-            ).also {
-                tts = it
-                Log.i(TAG, "loaded in ${SystemClock.elapsedRealtime() - t0} ms")
+                ).also {
+                    tts = it
+                    Log.i(TAG, "loaded in ${SystemClock.elapsedRealtime() - t0} ms")
+                }
             }
-        } catch (e: Throwable) { // native errors included: never crash, fall back to the system voice
-            Log.e(TAG, "load failed", e)
-            lastError = "Loading failed: $e"
+        } catch (e: Throwable) {
+            Log.e(TAG, "load failed: ${e.javaClass.simpleName}")
+            VoiceDiagnostics.record(Event.ERROR)
+            lastError = "Не удалось загрузить голос. Проверьте файлы модели."
             failedAt = SystemClock.elapsedRealtime().coerceAtLeast(1L)
             null
         }
@@ -301,6 +341,7 @@ object Kokoro {
     fun unload() {
         worker.execute {
             unloadTask?.cancel(false)
+            if (tts != null) VoiceDiagnostics.record(Event.TTS_CLOSE)
             tts?.release(); tts = null
             Log.i(TAG, "unloaded: low memory")
         }
@@ -309,6 +350,7 @@ object Kokoro {
     private fun scheduleUnload() {
         unloadTask?.cancel(false)
         unloadTask = worker.schedule({
+            if (tts != null) VoiceDiagnostics.record(Event.TTS_CLOSE)
             tts?.release(); tts = null
             Log.i(TAG, "unloaded after idle")
         }, IDLE_UNLOAD_MS, TimeUnit.MILLISECONDS)
@@ -325,7 +367,11 @@ object Kokoro {
         }
     }
 
-    private fun readPcm(f: File): FloatArray? = runCatching {
-        DataInputStream(f.inputStream().buffered()).use { inp -> FloatArray(inp.readInt()) { inp.readFloat() } }
+    internal fun readPcm(f: File): FloatArray? = runCatching {
+        DataInputStream(f.inputStream().buffered()).use { inp ->
+            val count = inp.readInt()
+            require(count in 1..(SAMPLE_RATE * 30) && f.length() == 4L + count * 4L)
+            FloatArray(count) { inp.readFloat().also { require(it.isFinite()) } }
+         }
     }.getOrNull()
 }
