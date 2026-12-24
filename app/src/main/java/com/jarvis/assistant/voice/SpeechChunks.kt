@@ -19,7 +19,8 @@ object SpeechChunks {
         val rest = text.trim()
         if (rest.length <= limit) return rest to ""
         var end = 0
-        for (sentence in SENTENCE.findAll(rest.take(limit + 1))) {
+        // Match against the original text: a truncated prefix creates a false end-of-sentence.
+        for (sentence in SENTENCE.findAll(rest)) {
             val stop = sentence.range.first + sentence.value.trimEnd().length
             if (stop > limit) break
             end = stop
